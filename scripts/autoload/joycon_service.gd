@@ -85,7 +85,7 @@ func _drive_stick(x: float, y: float) -> void:
 	if absf(x) >= STICK_THRESHOLD and absf(x) >= absf(y):
 		dir = "right" if x > 0.0 else "left"
 	elif absf(y) >= STICK_THRESHOLD:
-		dir = "down" if y > 0.0 else "up"
+		dir = "up" if y > 0.0 else "down"
 
 	var now := Time.get_ticks_msec() / 1000.0
 	if dir == "":

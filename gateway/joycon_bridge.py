@@ -46,7 +46,9 @@ OFF_BTN_RIGHT = 3
 OFF_BTN_SHARED = 4
 OFF_BTN_LEFT = 5
 OFF_STICK = 9          # 右手摇杆 3 字节：b9 = X 低 8 位，b10 低 4 位 = X 高 4 位 / b10 高 4 位 = Y 低 4 位，b11 = Y 高 8 位
-STICK_CENTER = 2048    # 12 位摇杆中点，实测静止时 X/Y 在 1900~2110 之间
+# 实测（这台第三方手柄）：静止 X=2065 / Y=1885；推满 X 930~3172、Y 690~2965
+STICK_X_CENTER = 2065
+STICK_Y_CENTER = 1885
 OFF_IMU = 13           # 13~48：3 组 IMU 采样，每组 12 字节
 IMU_SAMPLES = 3
 
@@ -54,7 +56,7 @@ RIGHT_BUTTONS = ["Y", "X", "B", "A", "SR", "SL", "R", "ZR"]
 SHARED_BUTTONS = ["MINUS", "PLUS", "RSTICK", "LSTICK", "HOME", "CAPTURE"]
 LEFT_BUTTONS = ["DOWN", "UP", "RIGHT", "LEFT", "SR", "SL", "L", "ZL"]
 
-STICK_SPAN = 1800.0    # 12 位摇杆到 -1..1 的跨度（中点 ±2048，留 12% 余量）
+STICK_SPAN = 1100.0    # 推到极限约 ±1100，除以此值后满量程≈±1
 
 
 def find_joycon() -> str | None:
@@ -141,8 +143,8 @@ class JoyConReader(threading.Thread):
                    + self._bits(data[OFF_BTN_SHARED], SHARED_BUTTONS)
                    + self._bits(data[OFF_BTN_LEFT], LEFT_BUTTONS))
 
-        rx = self._deadzone((raw_x - STICK_CENTER) / STICK_SPAN, 0.12)
-        ry = self._deadzone((raw_y - STICK_CENTER) / STICK_SPAN, 0.12)
+        rx = self._deadzone((raw_x - STICK_X_CENTER) / STICK_SPAN, 0.15)
+        ry = self._deadzone((raw_y - STICK_Y_CENTER) / STICK_SPAN, 0.15)
 
         # 取最后一条 IMU 采样算俯仰/横滚（单位：度）
         imu_off = OFF_IMU + (IMU_SAMPLES - 1) * 12
