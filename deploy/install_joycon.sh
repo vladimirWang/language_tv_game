@@ -16,6 +16,10 @@ echo "==> 确保 websockets 依赖"
 python3 -c "import websockets" 2>/dev/null || \
 	python3 -m pip install --user --break-system-packages -q websockets
 
+echo "==> 清理手动启动的旧实例（避免占用 8767 端口）"
+pkill -f 'joycon_bridge.py' 2>/dev/null || true
+sleep 1
+
 echo "==> 安装 systemd 单元"
 sudo cp "$SRC_DIR/joycon-gateway.service" /etc/systemd/system/joycon-gateway.service
 sudo systemctl daemon-reload
