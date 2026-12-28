@@ -1,6 +1,6 @@
 class_name CustomerView
 extends Control
-## Q 版顾客：纯绘制 + 轻量呼吸动画。mood: idle / waiting / happy。
+## Q 版店主（男生）：纯绘制 + 轻量呼吸动画。mood: idle / waiting / happy。
 
 const SKIN := Color("FBD3AE")
 const HAIR := Color("5B3A29")
@@ -52,12 +52,16 @@ func _draw() -> void:
 	else:
 		_box(Rect2(20, 80, 10, 24), SKIN, 5)
 		_box(Rect2(70, 80, 10, 24), SKIN, 5)
-	# 头发底
+	# 短发（男生）
 	draw_circle(Vector2(50, 52), 25, HAIR)
-	draw_circle(Vector2(26, 54), 9, HAIR)
-	draw_circle(Vector2(74, 54), 9, HAIR)
+	draw_circle(Vector2(28, 57), 7, HAIR)
+	draw_circle(Vector2(72, 57), 7, HAIR)
 	# 脸
 	draw_circle(Vector2(50, 60), 21, SKIN)
+	# 斜刘海
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(30, 45), Vector2(70, 45), Vector2(63, 55), Vector2(49, 49), Vector2(36, 56)
+	]), HAIR)
 	# 眼睛
 	if happy:
 		draw_arc(Vector2(42, 58), 4.5, PI, TAU, 10, UiKit.DARK, 2.5, true)

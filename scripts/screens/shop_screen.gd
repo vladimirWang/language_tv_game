@@ -6,7 +6,7 @@ const SLOT_LEFT := 606.0
 const SLOT_GAP := 8.0
 const SLOT_TOP_OFFSET := 10.0
 const BOARD_LEFT := 590.0
-const BOARD_TOPS := [88.0, 254.0, 420.0]
+const BOARD_TOPS := [88.0, 254.0, 478.0]
 const LISTEN_DELAY := 1.6
 
 var session: ShopSession
@@ -49,8 +49,8 @@ func _build() -> void:
 	add_child(ShopBackdrop.new())
 
 	_customer = CustomerView.new(UiKit.MINT)
-	_customer.position = Vector2(150, 300)
-	_customer.size = Vector2(200, 320)
+	_customer.position = Vector2(150, 330)
+	_customer.size = Vector2(200, 330)
 	add_child(_customer)
 
 	_slot_root = Control.new()
@@ -62,7 +62,7 @@ func _build() -> void:
 	_build_hud()
 
 	_toast = UiKit.label("", 26, UiKit.DARK)
-	_toast.position = Vector2(0, 586)
+	_toast.position = Vector2(0, 590)
 	_toast.size = Vector2(1280, 36)
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	UiKit.outlined(_toast, 8, UiKit.WHITE)
@@ -107,7 +107,7 @@ func _build_bubble() -> void:
 	_bubble_tail = Panel.new()
 	_bubble_tail.add_theme_stylebox_override("panel", UiKit.flat(UiKit.PAPER, 6, Color("E2C6A6"), 4))
 	_bubble_tail.size = Vector2(34, 34)
-	_bubble_tail.position = Vector2(300, 292)
+	_bubble_tail.position = Vector2(300, 316)
 	_bubble_tail.rotation = PI * 0.25
 	_bubble_tail.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_bubble_tail)
