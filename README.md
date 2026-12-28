@@ -1,22 +1,35 @@
 # Dongdong Cafe
 
-面向 4 岁儿童的俯视 Q 版咖啡店英语游戏（Godot 4.8，面向 Android TV / 遥控器，兼容手机）。
+面向 4 岁儿童的俯视 Q 版咖啡店英语游戏（Godot 4.4.1，面向 Android TV / 遥控器，兼容手机）。
 
 顾客点单 → 遥控器方向键在货架里挑商品 → 选对得星星 → 5 单后日结并解锁新货架。
+
+> 引擎基线固定 **Godot 4.4.1**：目标电视（小米电视4）是 Android 6.0.1 / API 23，而 Godot 4.5 起最低要求 API 24。用 4.4 的 GL Compatibility 可以打出 minSdk 21 的包。不要用更新版本重新保存工程，否则电视装不上。
 
 ## 运行
 
 ```bash
 # 首次导入
-~/Downloads/Godot.app/Contents/MacOS/Godot --headless --path . --import
+~/Applications/Godot4.4.app/Contents/MacOS/Godot --headless --path . --import
 # 直接玩
-~/Downloads/Godot.app/Contents/MacOS/Godot --path . --resolution 1280x720
+~/Applications/Godot4.4.app/Contents/MacOS/Godot --path . --resolution 1280x720
 # 逻辑自检（无需显示器）
-~/Downloads/Godot.app/Contents/MacOS/Godot --headless --path . -- --selftest
+~/Applications/Godot4.4.app/Contents/MacOS/Godot --headless --path . -- --selftest
 # 截图 / 自动演示
-~/Downloads/Godot.app/Contents/MacOS/Godot --path . -- --shot=shop
-~/Downloads/Godot.app/Contents/MacOS/Godot --path . -- --demo
+~/Applications/Godot4.4.app/Contents/MacOS/Godot --path . -- --shot=shop
+~/Applications/Godot4.4.app/Contents/MacOS/Godot --path . -- --demo
 ```
+
+## 打包并装到电视
+
+```bash
+~/Applications/Godot4.4.app/Contents/MacOS/Godot --headless --path . --export-debug "Android" build/dongdong-cafe.apk
+adb connect <电视IP>:5555
+adb install -r build/dongdong-cafe.apk
+adb shell monkey -p com.dongdong.cafe -c android.intent.category.LAUNCHER 1
+```
+
+电视需先开启开发者选项与「网络调试(ADB)」。
 
 ## 操作
 

@@ -43,6 +43,7 @@ func _process(delta: float) -> void:
 			_repeat_acc.erase(dir)
 			continue
 		if not _hold.has(dir):
+			# 某些设备（如只发摇杆轴的手柄）不会走按键事件，这里兜底补发一次
 			_hold[dir] = 0.0
 			_emit(String(dir))
 			continue
@@ -59,13 +60,20 @@ func _process(delta: float) -> void:
 func _input(event: InputEvent) -> void:
 	if not _enabled:
 		return
-	if event.is_action_pressed("ui_accept", false, true):
+	# 方向键用事件触发，避免极短按压（遥控器短 scancode、自动化注入）被逐帧轮询漏掉
+	for dir in DIRECTIONAL:
+		if event.is_action_pressed("ui_" + String(dir), false):
+			_hold[dir] = 0.0
+			_repeat_acc.erase(dir)
+			_emit(String(dir))
+			return
+	if event.is_action_pressed("ui_accept", false):
 		_emit("confirm")
-	elif event.is_action_pressed("ui_cancel", false, true):
+	elif event.is_action_pressed("ui_cancel", false):
 		_emit("cancel")
-	elif event.is_action_pressed("voice", false, true):
+	elif event.is_action_pressed("voice", false):
 		_emit("voice")
-	elif event.is_action_pressed("debug_parent", false, true):
+	elif event.is_action_pressed("debug_parent", false):
 		_emit("parent")
 
 func _notification(what: int) -> void:
