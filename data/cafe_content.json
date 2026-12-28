@@ -168,5 +168,6 @@
       ]
     }
   ],
-  "gateway_url": ""
+  "gateway_url": "",
+  "joycon_url": "ws://192.168.3.236:8767"
 }

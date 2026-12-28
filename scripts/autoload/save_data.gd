@@ -22,6 +22,7 @@ func default_settings() -> Dictionary:
 		"speech": false,
 		"motion": false,
 		"gateway_url": "",
+		"joycon_url": "",
 		"orders_per_day": 0,
 	}
 
@@ -105,6 +106,12 @@ func effective_gateway_url() -> String:
 	if not saved.is_empty():
 		return saved
 	return Content.gateway_url
+
+func effective_joycon_url() -> String:
+	var saved := str(settings.get("joycon_url", "")).strip_edges()
+	if not saved.is_empty():
+		return saved
+	return Content.joycon_url
 
 func effective_orders_per_day() -> int:
 	var custom := int(settings.get("orders_per_day", 0))

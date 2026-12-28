@@ -19,6 +19,7 @@ SaveData="*res://scripts/autoload/save_data.gd"
 Audio="*res://scripts/autoload/audio_service.gd"
 InputRouter="*res://scripts/autoload/input_router.gd"
 Speech="*res://scripts/autoload/speech_service.gd"
+JoyCon="*res://scripts/autoload/joycon_service.gd"
 GameFlow="*res://scripts/autoload/game_flow.gd"
 
 [display]
