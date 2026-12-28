@@ -1,0 +1,15 @@
+[Unit]
+Description=Malcom's Cafe Joy-Con 网关（hidraw → WebSocket 8767）
+After=bluetooth.target
+Wants=bluetooth.target
+
+[Service]
+User=jacobs
+# 手柄每次重连后 hidraw 权限会回到 root:root，启动前统一放开
+ExecStartPre=+/bin/sh -c 'chmod 0666 /dev/hidraw* 2>/dev/null || true'
+ExecStart=/usr/bin/python3 -u /home/jacobs/malcom/joycon_bridge.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
