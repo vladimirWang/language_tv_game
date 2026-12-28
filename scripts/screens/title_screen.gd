@@ -12,7 +12,7 @@ func _ready() -> void:
 	Audio.play_voice("fb_welcome")
 
 func _build() -> void:
-	var title := UiKit.label("Dongdong Cafe", 78, UiKit.COFFEE)
+	var title := UiKit.label("Malcom's Cafe", 70, UiKit.COFFEE)
 	title.position = Vector2(0, 118)
 	title.size = Vector2(1280, 100)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

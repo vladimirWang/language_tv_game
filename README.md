@@ -1,4 +1,4 @@
-# Dongdong Cafe
+# Malcom's Cafe
 
 面向 4 岁儿童的俯视 Q 版咖啡店英语游戏（Godot 4.4.1，面向 Android TV / 遥控器，兼容手机）。
 
@@ -23,9 +23,9 @@
 ## 打包并装到电视
 
 ```bash
-~/Applications/Godot4.4.app/Contents/MacOS/Godot --headless --path . --export-debug "Android" build/dongdong-cafe.apk
+~/Applications/Godot4.4.app/Contents/MacOS/Godot --headless --path . --export-debug "Android" build/malcoms-cafe.apk
 adb connect <电视IP>:5555
-adb install -r build/dongdong-cafe.apk
+adb install -r build/malcoms-cafe.apk
 adb shell monkey -p com.dongdong.cafe -c android.intent.category.LAUNCHER 1
 ```
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成 Dongdong Cafe 的语音与音效资源。
+"""生成 Malcom's Cafe 的语音与音效资源。
 
 - 语音：用 macOS `say` 合成慢速英文，裁掉首尾静音后归一化，写到 assets/audio。
 - 音效：用正弦波叠加合成，避免依赖任何外部素材库。
@@ -23,7 +23,7 @@ RATE = 132  # 语速明显放慢，方便 4 岁孩子跟读
 SAMPLE_RATE = 22050
 
 FEEDBACK = {
-    "fb_welcome": "Welcome to Dongdong Cafe!",
+    "fb_welcome": "Welcome to Malcom's Cafe!",
     "fb_thankyou": "Thank you! Here you are.",
     "fb_greatjob": "Great job! See you tomorrow.",
 }

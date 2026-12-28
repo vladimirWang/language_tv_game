@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dongdong Cafe 语音网关（树莓派 4B + 领夹麦）。
+"""Malcom's Cafe 语音网关（树莓派 4B + 领夹麦）。
 
 链路：领夹麦 → ALSA(arecord) → Vosk 离线识别 → WebSocket 推文本 → 电视游戏自动选品
 
