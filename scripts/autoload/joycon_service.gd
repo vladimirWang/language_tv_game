@@ -2,9 +2,10 @@ extends Node
 ## Joy-Con 网关客户端：树莓派解析 0x30 报告后以 JSON 推上来，这里翻译成游戏动作。
 ## 协议见 gateway/joycon_bridge.py；界面只认动作名，不感知手柄的存在。
 
-const ENABLE_STICK := false       # 第三方手柄摇杆读数不稳（静止也漂），默认关闭
-const STICK_THRESHOLD := 0.5      # 摇杆推到多少算一次方向
-const STICK_RELEASE := 0.3        # 回中阈值，防止抖动重复触发
+const ENABLE_STICK := true        # 摇杆导航（网关已按 12 位打包解码，静止不漂）
+const ENABLE_TILT := false        # 倾斜导航作为备选，默认关闭
+const STICK_THRESHOLD := 0.6      # 摇杆推到多少算一次方向
+const STICK_RELEASE := 0.35       # 回中阈值（迟滞），需回中才允许下一次触发
 const REPEAT_INTERVAL := 0.30     # 摇杆持续推住时的连发间隔
 const PRESS_HOLD := 0.12          # 模拟按键按住的时长
 const TILT_THRESHOLD := 12.0      # 倾斜多少度算一次方向（度）；静止时约 0.5°，不会误触
@@ -75,8 +76,9 @@ func _handle(text: String) -> void:
 		var stick: Dictionary = data.get("stick", {})
 		_drive_stick(float(stick.get("x", 0.0)), float(stick.get("y", 0.0)))
 
-	var tilt: Dictionary = data.get("tilt", {})
-	_drive_tilt(float(tilt.get("roll", 0.0)), float(tilt.get("pitch", 0.0)))
+	if ENABLE_TILT:
+		var tilt: Dictionary = data.get("tilt", {})
+		_drive_tilt(float(tilt.get("roll", 0.0)), float(tilt.get("pitch", 0.0)))
 
 func _drive_stick(x: float, y: float) -> void:
 	var dir := ""

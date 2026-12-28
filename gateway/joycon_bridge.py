@@ -45,7 +45,8 @@ RUMBLE_NEUTRAL = bytes([0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40])
 OFF_BTN_RIGHT = 3
 OFF_BTN_SHARED = 4
 OFF_BTN_LEFT = 5
-OFF_STICK = 9          # 9=RX 10=RY 11=LX 12=LY
+OFF_STICK = 9          # 右手摇杆 3 字节：b9 = X 低 8 位，b10 低 4 位 = X 高 4 位 / b10 高 4 位 = Y 低 4 位，b11 = Y 高 8 位
+STICK_CENTER = 2048    # 12 位摇杆中点，实测静止时 X/Y 在 1900~2110 之间
 OFF_IMU = 13           # 13~48：3 组 IMU 采样，每组 12 字节
 IMU_SAMPLES = 3
 
@@ -53,8 +54,7 @@ RIGHT_BUTTONS = ["Y", "X", "B", "A", "SR", "SL", "R", "ZR"]
 SHARED_BUTTONS = ["MINUS", "PLUS", "RSTICK", "LSTICK", "HOME", "CAPTURE"]
 LEFT_BUTTONS = ["DOWN", "UP", "RIGHT", "LEFT", "SR", "SL", "L", "ZL"]
 
-STICK_SPAN = 110.0     # 原始值到 -1..1 的粗略跨度，用于归一化
-CENTER_SAMPLES = 40    # 启动时采集的中位值样本数
+STICK_SPAN = 1800.0    # 12 位摇杆到 -1..1 的跨度（中点 ±2048，留 12% 余量）
 
 
 def find_joycon() -> str | None:
@@ -83,8 +83,6 @@ class JoyConReader(threading.Thread):
                                "connected": False}
         self._lock = threading.Lock()
         self._fd: int | None = None
-        self._center = None
-        self._center_buf: list[tuple[int, int, int, int]] = []
         self._last_probe: bytes | None = None
 
     # ---------- 硬件 ----------
@@ -121,17 +119,16 @@ class JoyConReader(threading.Thread):
     def _int16(data: bytes, offset: int) -> int:
         return struct.unpack_from("<h", data, offset)[0]
 
-    def _parse(self, data: bytes) -> None:
-        raw = (data[OFF_STICK], data[OFF_STICK + 1], data[OFF_STICK + 2], data[OFF_STICK + 3])
-        if self._center is None:
-            self._center_buf.append(raw)
-            if len(self._center_buf) >= CENTER_SAMPLES:
-                self._center = tuple(
-                    sorted(column)[len(column) // 2] for column in zip(*self._center_buf)
-                )
-                print(f"[JOYCON] 摇杆中位标定完成：{self._center}", file=sys.stderr)
-            return
+    @staticmethod
+    def _decode_stick(data: bytes) -> tuple[int, int]:
+        """右手摇杆：3 字节打包两个 12 位值（官方协议，不是每轴 1 字节）。"""
+        b_x, b_mid, b_y = data[OFF_STICK], data[OFF_STICK + 1], data[OFF_STICK + 2]
+        x = b_x | ((b_mid & 0x0F) << 8)
+        y = (b_mid >> 4) | (b_y << 4)
+        return x, y
 
+    def _parse(self, data: bytes) -> None:
+        raw_x, raw_y = self._decode_stick(data)
         if self.probe:
             if self._last_probe is not None and data != self._last_probe:
                 diff = [f"{i}:{self._last_probe[i]:02x}->{data[i]:02x}"
@@ -144,8 +141,8 @@ class JoyConReader(threading.Thread):
                    + self._bits(data[OFF_BTN_SHARED], SHARED_BUTTONS)
                    + self._bits(data[OFF_BTN_LEFT], LEFT_BUTTONS))
 
-        rx = self._deadzone((raw[0] - self._center[0]) / STICK_SPAN)
-        ry = self._deadzone((raw[1] - self._center[1]) / STICK_SPAN)
+        rx = self._deadzone((raw_x - STICK_CENTER) / STICK_SPAN, 0.12)
+        ry = self._deadzone((raw_y - STICK_CENTER) / STICK_SPAN, 0.12)
 
         # 取最后一条 IMU 采样算俯仰/横滚（单位：度）
         imu_off = OFF_IMU + (IMU_SAMPLES - 1) * 12
