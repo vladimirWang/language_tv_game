@@ -2,12 +2,13 @@ extends Node
 ## Joy-Con 网关客户端：树莓派解析 0x30 报告后以 JSON 推上来，这里翻译成游戏动作。
 ## 协议见 gateway/joycon_bridge.py；界面只认动作名，不感知手柄的存在。
 
+const ENABLE_STICK := false       # 第三方手柄摇杆读数不稳（静止也漂），默认关闭
 const STICK_THRESHOLD := 0.5      # 摇杆推到多少算一次方向
 const STICK_RELEASE := 0.3        # 回中阈值，防止抖动重复触发
 const REPEAT_INTERVAL := 0.30     # 摇杆持续推住时的连发间隔
 const PRESS_HOLD := 0.12          # 模拟按键按住的时长
-const TILT_THRESHOLD := 16.0      # 倾斜多少度算一次方向（度）
-const TILT_COOLDOWN := 0.55
+const TILT_THRESHOLD := 12.0      # 倾斜多少度算一次方向（度）；静止时约 0.5°，不会误触
+const TILT_COOLDOWN := 0.45
 
 const BUTTON_ACTIONS := {
 	"A": "ui_accept",
@@ -70,12 +71,12 @@ func _handle(text: String) -> void:
 				_fire(str(BUTTON_ACTIONS[name]))
 	_prev_buttons = buttons.duplicate()
 
-	var stick: Dictionary = data.get("stick", {})
-	_drive_stick(float(stick.get("x", 0.0)), float(stick.get("y", 0.0)))
+	if ENABLE_STICK:
+		var stick: Dictionary = data.get("stick", {})
+		_drive_stick(float(stick.get("x", 0.0)), float(stick.get("y", 0.0)))
 
-	if _motion_enabled():
-		var tilt: Dictionary = data.get("tilt", {})
-		_drive_tilt(float(tilt.get("roll", 0.0)))
+	var tilt: Dictionary = data.get("tilt", {})
+	_drive_tilt(float(tilt.get("roll", 0.0)), float(tilt.get("pitch", 0.0)))
 
 func _drive_stick(x: float, y: float) -> void:
 	var dir := ""
@@ -97,25 +98,37 @@ func _drive_stick(x: float, y: float) -> void:
 		_repeat_at = now + REPEAT_INTERVAL
 		_fire("ui_" + dir)
 
-func _drive_tilt(roll: float) -> void:
+## 倾斜手柄切栏：左右用横滚(roll)，上下用俯仰(pitch)；两者都超过阈值时以幅度大的为准。
+func _drive_tilt(roll: float, pitch: float) -> void:
 	var now := Time.get_ticks_msec() / 1000.0
-	if now < _tilt_at or absf(roll) < TILT_THRESHOLD:
+	if now < _tilt_at:
+		return
+	var dir := ""
+	if absf(roll) >= TILT_THRESHOLD and absf(roll) >= absf(pitch):
+		dir = "left" if roll > 0.0 else "right"
+	elif absf(pitch) >= TILT_THRESHOLD:
+		dir = "up" if pitch > 0.0 else "down"
+	if dir == "":
 		return
 	_tilt_at = now + TILT_COOLDOWN
-	_fire("ui_left" if roll > 0.0 else "ui_right")
-
-func _motion_enabled() -> bool:
-	var settings = SaveData.get("settings")
-	return settings is Dictionary and bool(settings.get("motion", false))
+	_fire("ui_" + dir)
 
 # ---------- 动作注入 ----------
 func _fire(action: String) -> void:
 	print("[JOYCON] 动作 ", action)
-	Input.action_press(action)
+	_send_action(action, true)
 	_releases.append({"action": action, "at": Time.get_ticks_msec() / 1000.0 + PRESS_HOLD})
 
 func _flush_releases() -> void:
 	var now := Time.get_ticks_msec() / 1000.0
 	while not _releases.is_empty() and float(_releases[0]["at"]) <= now:
-		Input.action_release(String(_releases[0]["action"]))
+		_send_action(String(_releases[0]["action"]), false)
 		_releases.remove_at(0)
+
+## 必须走 parse_input_event：Input.action_press 只改轮询状态，不会触发 _input，
+## 而确认/返回是事件型动作（InputRouter 在 _input 里处理）。
+func _send_action(action: String, pressed: bool) -> void:
+	var event := InputEventAction.new()
+	event.action = action
+	event.pressed = pressed
+	Input.parse_input_event(event)
