@@ -129,7 +129,7 @@ func _row_labels() -> Array:
 	var orders := SaveData.effective_orders_per_day()
 	return [
 		{"text": "Spoken voice", "value": "On" if voice_on else "Off", "editable": true},
-		{"text": "Speech recognition", "value": "On" if speech_on else "Off", "editable": true},
+		{"text": "Speech recognition", "value": Speech.status_text() if speech_on else "Off", "editable": true},
 		{"text": "Motion (Joy-Con)", "value": "On (no device)" if motion_on else "Off", "editable": true},
 		{"text": "Orders per day", "value": str(orders), "editable": true},
 		{"text": "Reset progress", "value": "Press OK twice" if _reset_armed else "", "editable": false},
@@ -158,10 +158,7 @@ func _change_value(direction: int) -> void:
 		var speech_on := bool(SaveData.settings.get("speech", false))
 		SaveData.set_setting("speech", not speech_on)
 		Speech.apply_settings()
-		if speech_on:
-			_toast_message("Speech off")
-		else:
-			_toast_message("Speech on (needs gateway)")
+		_toast_message("Speech off" if speech_on else "Searching speech gateway...")
 	elif _focus == 2:
 		var motion_on := bool(SaveData.settings.get("motion", false))
 		SaveData.set_setting("motion", not motion_on)

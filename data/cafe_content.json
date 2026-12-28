@@ -8,7 +8,9 @@
       "word": "milk",
       "sentence": "I want some milk, please.",
       "zh": "牛奶",
-      "accepted": ["milk"],
+      "accepted": [
+        "milk"
+      ],
       "reward": 1
     },
     {
@@ -16,7 +18,10 @@
       "word": "juice",
       "sentence": "I want some juice, please.",
       "zh": "果汁",
-      "accepted": ["juice", "orange juice"],
+      "accepted": [
+        "juice",
+        "orange juice"
+      ],
       "reward": 1
     },
     {
@@ -24,7 +29,9 @@
       "word": "water",
       "sentence": "I want some water, please.",
       "zh": "水",
-      "accepted": ["water"],
+      "accepted": [
+        "water"
+      ],
       "reward": 1
     },
     {
@@ -32,7 +39,9 @@
       "word": "tea",
       "sentence": "I want some tea, please.",
       "zh": "茶",
-      "accepted": ["tea"],
+      "accepted": [
+        "tea"
+      ],
       "reward": 1
     },
     {
@@ -40,7 +49,10 @@
       "word": "cake",
       "sentence": "I want a cake, please.",
       "zh": "蛋糕",
-      "accepted": ["cake", "cakes"],
+      "accepted": [
+        "cake",
+        "cakes"
+      ],
       "reward": 1
     },
     {
@@ -48,7 +60,11 @@
       "word": "cookie",
       "sentence": "I want a cookie, please.",
       "zh": "饼干",
-      "accepted": ["cookie", "cookies", "biscuit"],
+      "accepted": [
+        "cookie",
+        "cookies",
+        "biscuit"
+      ],
       "reward": 1
     },
     {
@@ -56,7 +72,10 @@
       "word": "donut",
       "sentence": "I want a donut, please.",
       "zh": "甜甜圈",
-      "accepted": ["donut", "doughnut"],
+      "accepted": [
+        "donut",
+        "doughnut"
+      ],
       "reward": 1
     },
     {
@@ -64,7 +83,11 @@
       "word": "ice cream",
       "sentence": "I want an ice cream, please.",
       "zh": "冰淇淋",
-      "accepted": ["ice cream", "icecream", "ice-cream"],
+      "accepted": [
+        "ice cream",
+        "icecream",
+        "ice-cream"
+      ],
       "reward": 1
     },
     {
@@ -72,7 +95,9 @@
       "word": "bread",
       "sentence": "I want some bread, please.",
       "zh": "面包",
-      "accepted": ["bread"],
+      "accepted": [
+        "bread"
+      ],
       "reward": 1
     },
     {
@@ -80,7 +105,10 @@
       "word": "sandwich",
       "sentence": "I want a sandwich, please.",
       "zh": "三明治",
-      "accepted": ["sandwich", "sandwiches"],
+      "accepted": [
+        "sandwich",
+        "sandwiches"
+      ],
       "reward": 1
     },
     {
@@ -88,7 +116,10 @@
       "word": "egg",
       "sentence": "I want an egg, please.",
       "zh": "鸡蛋",
-      "accepted": ["egg", "eggs"],
+      "accepted": [
+        "egg",
+        "eggs"
+      ],
       "reward": 1
     },
     {
@@ -96,7 +127,9 @@
       "word": "cheese",
       "sentence": "I want some cheese, please.",
       "zh": "奶酪",
-      "accepted": ["cheese"],
+      "accepted": [
+        "cheese"
+      ],
       "reward": 1
     }
   ],
@@ -105,19 +138,35 @@
       "id": "shelf_drinks",
       "name": "Drinks",
       "unlock_after_orders": 0,
-      "items": ["milk", "juice", "water", "tea"]
+      "items": [
+        "milk",
+        "juice",
+        "water",
+        "tea"
+      ]
     },
     {
       "id": "shelf_sweets",
       "name": "Sweets",
       "unlock_after_orders": 0,
-      "items": ["cake", "cookie", "donut", "ice_cream"]
+      "items": [
+        "cake",
+        "cookie",
+        "donut",
+        "ice_cream"
+      ]
     },
     {
       "id": "shelf_food",
       "name": "Food",
       "unlock_after_orders": 5,
-      "items": ["bread", "sandwich", "egg", "cheese"]
+      "items": [
+        "bread",
+        "sandwich",
+        "egg",
+        "cheese"
+      ]
     }
-  ]
+  ],
+  "gateway_url": ""
 }

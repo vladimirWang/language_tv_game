@@ -100,6 +100,12 @@ func save() -> void:
 	file.store_string(JSON.stringify(to_dict(), "  "))
 	file.close()
 
+func effective_gateway_url() -> String:
+	var saved := str(settings.get("gateway_url", "")).strip_edges()
+	if not saved.is_empty():
+		return saved
+	return Content.gateway_url
+
 func effective_orders_per_day() -> int:
 	var custom := int(settings.get("orders_per_day", 0))
 	return custom if custom > 0 else Content.orders_per_day

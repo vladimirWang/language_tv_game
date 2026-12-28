@@ -1,43 +1,109 @@
 extends Node
-## 语音识别可选层：默认关闭。开启后连接树莓派 / 手机网关（WebSocket）接收识别文本。
-## 网关协议：发送 {"type":"speech","text":"apple"}。识别不可用时游戏不感知，方向键照常兜底。
+## 语音识别可选层：默认关闭。开启后先 UDP 局域网发现网关（树莓派/手机），再连 WebSocket 收识别文本。
+## 网关协议见 gateway/speech_gateway.py；
+## 识别不可用时游戏不感知，遥控器始终是主输入。
 
 signal speech_result(text: String)
 signal status_changed(status: String)
 
+const DISCOVER_PORT := 8766
+const DISCOVER_REQUEST := "DONGDONG_CAFE_DISCOVER"
+const DISCOVER_REPLY := "DONGDONG_CAFE_GATEWAY"
+const DISCOVER_INTERVAL := 1.5
+const DISCOVER_ATTEMPTS := 40
+
 var _socket := WebSocketPeer.new()
+var _udp := PacketPeerUDP.new()
 var _active := false
+var _discovering := false
+var _discover_timer := 0.0
+var _discover_count := 0
 var _status := "off"
+var _url := ""
+var _last_error := 0
 
 func _ready() -> void:
 	apply_settings()
 
 func apply_settings() -> void:
 	var want := bool(SaveData.settings.get("speech", false))
-	var url := str(SaveData.settings.get("gateway_url", "")).strip_edges()
-	if not want or url.is_empty():
-		disconnect_gateway()
+	if not want:
+		stop_all()
 		return
-	if _socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
+	if _socket.get_ready_state() == WebSocketPeer.STATE_OPEN or _discovering:
 		return
-	connect_gateway(url)
+	var explicit_url := SaveData.effective_gateway_url()
+	if explicit_url.is_empty():
+		_start_discovery()
+	else:
+		connect_gateway(explicit_url)
+
+func stop_all() -> void:
+	disconnect_gateway()
+	_stop_discovery()
+	_set_status("off")
 
 func connect_gateway(url: String) -> void:
+	_url = url
 	_socket = WebSocketPeer.new()
 	var err := _socket.connect_to_url(url)
 	if err != OK:
+		_last_error = err
+		push_warning("[SPEECH] connect_to_url 失败 %d: %s" % [err, url])
 		_set_status("error")
 		return
 	_active = true
 	_set_status("connecting")
+	print("[SPEECH] 连接网关 ", url)
 
 func disconnect_gateway() -> void:
 	if _socket.get_ready_state() != WebSocketPeer.STATE_CLOSED:
 		_socket.close()
 	_active = false
-	_set_status("off")
 
-func _process(_delta: float) -> void:
+func gateway_url() -> String:
+	return _url
+
+func _start_discovery() -> void:
+	_stop_discovery()
+	_udp = PacketPeerUDP.new()
+	var bind_err := _udp.bind(DISCOVER_PORT)
+	if bind_err != OK:
+		push_warning("UDP 发现端口绑定失败: %d" % bind_err)
+		_set_status("error")
+		return
+	_udp.set_broadcast_enabled(true)
+	_udp.set_dest_address("255.255.255.255", DISCOVER_PORT)
+	_discovering = true
+	_discover_timer = 0.0
+	_discover_count = 0
+	_set_status("searching")
+	print("[SPEECH] 局域网搜索语音网关（UDP %d）" % DISCOVER_PORT)
+
+func _stop_discovery() -> void:
+	if _discovering and _udp != null:
+		_udp.close()
+	_discovering = false
+
+func _process(delta: float) -> void:
+	if _discovering:
+		_discover_timer += delta
+		if _discover_timer >= DISCOVER_INTERVAL:
+			_discover_timer = 0.0
+			_discover_count += 1
+			_udp.put_packet(DISCOVER_REQUEST.to_utf8_buffer())
+			if _discover_count >= DISCOVER_ATTEMPTS:
+				_stop_discovery()
+				_set_status("not_found")
+		while _udp.get_available_packet_count() > 0:
+			var reply := _udp.get_packet().get_string_from_utf8()
+			var parts := reply.split(" ", false)
+			if parts.size() >= 2 and parts[0] == DISCOVER_REPLY:
+				print("[SPEECH] 发现网关 ", parts[1])
+				_stop_discovery()
+				connect_gateway(parts[1])
+				break
+
 	if not _active:
 		return
 	_socket.poll()
@@ -59,11 +125,31 @@ func _handle_packet(raw: String) -> void:
 	if str(data.get("type", "")) != "speech":
 		return
 	var text := str(data.get("text", "")).strip_edges()
-	if not text.is_empty():
-		speech_result.emit(text)
+	if text.is_empty():
+		return
+	print("[SPEECH] 收到: ", text)
+	speech_result.emit(text)
 
 func status() -> String:
 	return _status
+
+func status_text() -> String:
+	match _status:
+		"off":
+			return "Off"
+		"searching":
+			return "Searching..."
+		"connecting":
+			return "Connecting..."
+		"online":
+			var host := _url.trim_prefix("ws://").get_slice(":", 0)
+			return "On · " + host
+		"offline":
+			return "Offline"
+		"not_found":
+			return "No gateway"
+		_:
+			return "Error %d" % _last_error
 
 func is_online() -> bool:
 	return _status == "online"
