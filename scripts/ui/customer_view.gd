@@ -14,6 +14,8 @@ const VARIANTS := [
 var mood := "idle"
 var shopkeeper := false
 var variant := 0
+## 只画头部（气泡里显示"正在说话的顾客"）。
+var portrait := false
 
 var skin_color: Color = Color("FBD3AE")
 var hair_color: Color = Color("5B3A29")
@@ -23,15 +25,20 @@ var hair_style := "short"
 var _time := 0.0
 
 func _init(variant_index: int = 0) -> void:
+	custom_minimum_size = Vector2(200, 300)
+	size = custom_minimum_size
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	set_variant(variant_index)
+
+## 换形象（肤色/发色/发型/衣服）。
+func set_variant(variant_index: int) -> void:
 	variant = wrapi(variant_index, 0, VARIANTS.size())
 	var data: Dictionary = VARIANTS[variant]
 	skin_color = data["skin"]
 	hair_color = data["hair"]
 	body_color = data["body"]
 	hair_style = str(data["style"])
-	custom_minimum_size = Vector2(200, 300)
-	size = custom_minimum_size
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	queue_redraw()
 
 func set_mood(value: String) -> void:
 	mood = value
@@ -42,6 +49,9 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 func _draw() -> void:
+	if portrait:
+		_draw_portrait()
+		return
 	var side := minf(size.x / 100.0, size.y / 150.0)
 	if side <= 0.0:
 		return
@@ -80,28 +90,39 @@ func _draw() -> void:
 	else:
 		_box(Rect2(20, 80, 10, 24), skin_color, 5)
 		_box(Rect2(70, 80, 10, 24), skin_color, 5)
+	_draw_head(happy)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+## 头像模式：把头部放大填满控件（气泡里显示正在说话的顾客）。
+func _draw_portrait() -> void:
+	var region := Rect2(20, 24, 64, 64)
+	var scale := minf(size.x / region.size.x, size.y / region.size.y)
+	if scale <= 0.0:
+		return
+	var offset := (size - region.size * scale) * 0.5 - region.position * scale
+	draw_set_transform(offset, 0.0, Vector2(scale, scale))
+	_draw_head(mood == "happy")
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+## 头部：头发 + 脸 + 刘海 + 眼睛 + 腮红与嘴。
+func _draw_head(happy: bool) -> void:
 	_draw_hair()
-	# 脸
 	draw_circle(Vector2(50, 60), 21, skin_color)
-	# 刘海
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(30, 45), Vector2(70, 45), Vector2(63, 55), Vector2(49, 49), Vector2(36, 56)
 	]), hair_color)
-	# 眼睛
 	if happy:
 		draw_arc(Vector2(42, 58), 4.5, PI, TAU, 10, UiKit.DARK, 2.5, true)
 		draw_arc(Vector2(58, 58), 4.5, PI, TAU, 10, UiKit.DARK, 2.5, true)
 	else:
 		draw_circle(Vector2(42, 58), 3.2, UiKit.DARK)
 		draw_circle(Vector2(58, 58), 3.2, UiKit.DARK)
-	# 腮红与嘴
 	draw_circle(Vector2(35, 66), 4, Color(0.97, 0.62, 0.66, 0.75))
 	draw_circle(Vector2(65, 66), 4, Color(0.97, 0.62, 0.66, 0.75))
 	if happy:
 		draw_arc(Vector2(50, 66), 7, 0.15, PI - 0.15, 14, UiKit.DARK, 2.5, true)
 	else:
 		draw_arc(Vector2(50, 67), 5, 0.25, PI - 0.25, 12, UiKit.DARK, 2.2, true)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 ## 发型：短发 / 丸子头 / 长发 / 鸭舌帽 / 马尾。
 func _draw_hair() -> void:

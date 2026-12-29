@@ -3,7 +3,10 @@ extends Node
 ## 游戏进度与复习状态都存在后端（按 device_id 区分电视），本地只缓存最近一次成功取到的局做离线兜底。
 
 const SESSION_CACHE_PATH := "user://tv_session.json"
+const PENDING_REPORT_PATH := "user://pending_report.json"
 const DEFAULT_TIMEOUT := 6.0
+## 结算上报超时：电视走 Wi-Fi，给足时间再判失败。
+const REPORT_TIMEOUT := 12.0
 
 var last_error := ""
 
@@ -63,15 +66,60 @@ func load_session(device: String = "") -> Dictionary:
 	return data
 
 ## 上报一局结算，返回后端算出的下一天（game_day / theme_day）。
+## 电视上网络抖动很常见：失败先重试一次，仍失败就存本地，下次开局补报，不让孩子白玩一天。
 func report_session(results: Array, device: String = "") -> Dictionary:
 	last_error = ""
 	if not enabled() or results.is_empty():
 		return {}
 	var target := device if not device.is_empty() else device_id()
-	return await request_json(HTTPClient.METHOD_POST, "/api/tv/session/report", {
-		"device_id": target,
-		"results": results,
-	}, 8.0)
+	var body := {"device_id": target, "results": results}
+	var data: Dictionary = await request_json(
+		HTTPClient.METHOD_POST, "/api/tv/session/report", body, REPORT_TIMEOUT
+	)
+	if data.is_empty():
+		last_error = ""
+		data = await request_json(
+			HTTPClient.METHOD_POST, "/api/tv/session/report", body, REPORT_TIMEOUT
+		)
+	if data.is_empty():
+		_write_pending_report(body)
+	return data
+
+## 上次没上报成功的结算：能连上后端时补报，避免进度丢失。
+func flush_pending_report() -> void:
+	if not enabled() or not FileAccess.file_exists(PENDING_REPORT_PATH):
+		return
+	var file := FileAccess.open(PENDING_REPORT_PATH, FileAccess.READ)
+	if file == null:
+		return
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	file.close()
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_clear_pending_report()
+		return
+	var data: Dictionary = await request_json(
+		HTTPClient.METHOD_POST, "/api/tv/session/report", parsed, REPORT_TIMEOUT
+	)
+	if not data.is_empty():
+		_clear_pending_report()
+		print("[BACKEND] 补报成功")
+
+func _write_pending_report(body: Dictionary) -> void:
+	var file := FileAccess.open(PENDING_REPORT_PATH, FileAccess.WRITE)
+	if file == null:
+		push_warning("[BACKEND] 结算暂存失败: %s" % PENDING_REPORT_PATH)
+		return
+	file.store_string(JSON.stringify(body))
+	file.close()
+	print("[BACKEND] 结算暂存到本地，下次开局补报（%s）" % last_error)
+
+func _clear_pending_report() -> void:
+	if FileAccess.file_exists(PENDING_REPORT_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(PENDING_REPORT_PATH))
+
+## 是否有还没补报成功的结算。
+func has_pending_report() -> bool:
+	return FileAccess.file_exists(PENDING_REPORT_PATH)
 
 ## 家长页进度：当前主题、主题内第几天、待复习词语句数。
 func load_progress(device: String = "") -> Dictionary:

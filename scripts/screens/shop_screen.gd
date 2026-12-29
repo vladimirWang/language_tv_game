@@ -47,7 +47,7 @@ var _queue_root: Control
 var _queue: Array = []
 var _bubble: PanelContainer
 var _bubble_tail: Panel
-var _bubble_icon: ItemIcon
+var _bubble_portrait: CustomerView
 var _bubble_text: Label
 var _bubble_caption: Label
 var _mic_badge: MicIcon
@@ -60,7 +60,6 @@ var _summary_hint: Label
 var _current_order: Dictionary = {}
 var _pending_unlocks: Array = []
 var _reporting := false
-var _bubble_token := 0
 var _next_plan: Dictionary = {}
 var _awaiting_repeat := false
 var _repeat_text := ""
@@ -82,6 +81,10 @@ func _ready() -> void:
 	session.day_finished.connect(_on_day_finished)
 	session.shelf_unlocked.connect(_on_shelf_unlocked)
 	Speech.speech_result.connect(_on_speech_result)
+	# 上次没上报成功的结算，能连上后端就先补报
+	await Backend.flush_pending_report()
+	if not is_inside_tree():
+		return
 	await _ensure_day_plan()
 	if not is_inside_tree():
 		return
@@ -154,9 +157,10 @@ func _build_bubble() -> void:
 	row.add_theme_constant_override("separation", 14)
 	margin.add_child(row)
 
-	_bubble_icon = ItemIcon.new("", 116)
-	_bubble_icon.custom_minimum_size = Vector2(116, 116)
-	row.add_child(_bubble_icon)
+	_bubble_portrait = CustomerView.new(0)
+	_bubble_portrait.portrait = true
+	_bubble_portrait.custom_minimum_size = Vector2(116, 116)
+	row.add_child(_bubble_portrait)
 
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 8)
@@ -398,9 +402,9 @@ func _on_order_started(order: Dictionary) -> void:
 	var customer := _current_customer()
 	if customer != null:
 		customer.set_mood("waiting")
-	_bubble_icon.item_id = str(order.get("id", ""))
-	_bubble_icon.texture = null
-	_apply_bubble_image(order)
+		# 气泡左侧显示正在说话的这位顾客
+		_bubble_portrait.set_variant(customer.variant)
+		_bubble_portrait.set_mood("idle")
 	_bubble_caption.text = "Customer says"
 	_bubble_text.text = str(order.get("sentence", ""))
 	_pop_bubble()
@@ -454,8 +458,6 @@ func _on_correct(order: Dictionary, chosen: Dictionary) -> void:
 		return
 	_set_shopkeeper_mood("idle")
 	_bubble_text.text = "Next customer, please!"
-	_bubble_icon.item_id = ""
-	_bubble_icon.texture = null
 	await _customer_walks_out()
 	if not is_inside_tree():
 		return
@@ -477,8 +479,6 @@ func _on_greeted(order: Dictionary) -> void:
 	await get_tree().create_timer(1.2).timeout
 	if not is_inside_tree():
 		return
-	_bubble_icon.item_id = ""
-	_bubble_icon.texture = null
 	await _customer_walks_out()
 	if not is_inside_tree():
 		return
@@ -531,13 +531,18 @@ func _show_summary(summary: Dictionary) -> void:
 	column.alignment = BoxContainer.ALIGNMENT_CENTER
 	margin.add_child(column)
 
-	var title := UiKit.label("Great job!", 60, UiKit.COFFEE)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	column.add_child(title)
-
-	var stats := UiKit.label("%d orders · +%d stars" % [int(summary.get("orders", 0)), int(summary.get("stars", 0))], 30, UiKit.DARK)
-	stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	column.add_child(stats)
+	# 当天得到的星：一颗大星星 + 数量
+	var star_row := HBoxContainer.new()
+	star_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	star_row.add_theme_constant_override("separation", 14)
+	column.add_child(star_row)
+	var gained_star := StarIcon.new(84)
+	gained_star.custom_minimum_size = Vector2(84, 84)
+	gained_star.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	star_row.add_child(gained_star)
+	var gained := UiKit.label("+%d" % int(summary.get("stars", 0)), 64, UiKit.COFFEE)
+	gained.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	star_row.add_child(gained)
 
 	var total := UiKit.label("You have %d stars now" % SaveData.stars, 26, Color("8C6A55"))
 	total.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -588,7 +593,12 @@ func _report_day(summary: Dictionary) -> void:
 	var result: Dictionary = await Backend.report_session(summary.get("results", []))
 	if result.is_empty():
 		_reporting = false
-		_set_summary_hint("Save failed · OK to continue")
+		print("[SHOP] 结算上报失败: %s" % Backend.last_error)
+		# 已暂存本地就说明只是网络问题，下次开局会自动补报；否则不谎报已保存
+		if Backend.has_pending_report():
+			_set_summary_hint("Saved on this TV · will sync later")
+		else:
+			_set_summary_hint("OK: next day")
 		return
 	session.mark_reported(result)
 	# 顺手把下一天的顾客取好，孩子按 OK 时就不用再等网络
@@ -994,17 +1004,6 @@ func _play_word(order: Dictionary) -> void:
 			Audio.play_stream(stream)
 			return
 	Audio.play_word(str(order.get("id", "")))
-
-func _apply_bubble_image(order: Dictionary) -> void:
-	_bubble_token += 1
-	var url := str(order.get("image_url", ""))
-	if url.is_empty():
-		return
-	var token := _bubble_token
-	var picture: Texture2D = await Media.image(url)
-	if not is_inside_tree() or token != _bubble_token:
-		return
-	_bubble_icon.texture = picture
 
 func _slot_item(item_id: String) -> Dictionary:
 	for entry in _slots:

@@ -77,6 +77,16 @@ func _capture(target: String) -> void:
 		GameFlow.goto("parent")
 		await get_tree().create_timer(0.2).timeout
 		GameFlow.current_screen.call("_build_menu")
+	elif target == "summary":
+		# 调试：直接弹出当日结算，方便检查版式
+		GameFlow.goto("shop")
+		await get_tree().create_timer(1.5).timeout
+		if GameFlow.current_screen != null:
+			GameFlow.current_screen.call("_show_summary", {
+				"orders": 5, "stars": 3,
+				"new_words": ["mouth"], "new_phrases": [], "results": [],
+			})
+		await get_tree().create_timer(0.8).timeout
 	await get_tree().create_timer(2.5).timeout
 	await _save_shot(target)
 	get_tree().quit(0)
