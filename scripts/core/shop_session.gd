@@ -21,6 +21,8 @@ var day_wrong := 0
 var attempts := 0
 var current: Dictionary = {}
 var finished := false
+## 最近一单实际拿到的星：第一次就对才有，界面用它决定要不要飘 +1。
+var last_reward := 0
 
 ## 后端今日局：plan 里每个元素是一个顾客（结构与 cafe_content.json 的商品一致）。
 var plan: Array = []
@@ -120,12 +122,15 @@ func choose(item: Dictionary) -> int:
 	var chosen_id := str(item.get("id", ""))
 	var target_id := str(current.get("id", ""))
 	if chosen_id == target_id:
-		var reward := int(current.get("reward", 1))
 		var order_snapshot := current.duplicate(true)
-		SaveData.add_stars(reward)
+		# 第一次就选对才给星，试错后选对不再计星
+		var reward := int(current.get("reward", 1)) if attempts == 0 else 0
+		if reward > 0:
+			SaveData.add_stars(reward)
+			day_stars += reward
+		last_reward = reward
 		SaveData.record_answer(target_id, true)
 		SaveData.record_order_done()
-		day_stars += reward
 		day_correct += 1
 		day_orders_done += 1
 		_record_result(order_snapshot, attempts == 0)
@@ -143,13 +148,17 @@ func choose(item: Dictionary) -> int:
 	order_resolved.emit(Result.WRONG, current.duplicate(true), item.duplicate(true))
 	return Result.WRONG
 
-## 纯问候顾客听完即完成，不计选错。
-func complete_greeting() -> int:
+## 纯问候顾客听完即完成，不计选错；答对口语（answered=true）同样得 1 星。
+func complete_greeting(answered: bool = false) -> int:
 	if finished or current.is_empty():
 		return Result.IGNORED
 	if not str(current.get("id", "")).is_empty():
 		return Result.IGNORED
 	var order_snapshot := current.duplicate(true)
+	if answered:
+		SaveData.add_stars(1)
+		day_stars += 1
+	last_reward = 1 if answered else 0
 	SaveData.record_order_done()
 	day_correct += 1
 	day_orders_done += 1

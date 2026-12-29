@@ -444,7 +444,9 @@ func _on_correct(order: Dictionary, chosen: Dictionary) -> void:
 	_bubble_text.text = "Thank you!  Here you are, %s." % str(order.get("word", ""))
 	_pop_bubble()
 	_update_hud()
-	_spawn_reward_fx(chosen)
+	# 只有第一次就对才飘 +1；试错拿到的不给星，也不再显示奖励特效
+	if session.last_reward > 0:
+		_spawn_reward_fx(chosen)
 	Audio.play_sfx("sfx_correct")
 	await get_tree().create_timer(0.35).timeout
 	if not is_inside_tree():
@@ -531,18 +533,20 @@ func _show_summary(summary: Dictionary) -> void:
 	column.alignment = BoxContainer.ALIGNMENT_CENTER
 	margin.add_child(column)
 
-	# 当天得到的星：一颗大星星 + 数量
+	# 当天得到的星：有几颗就画几颗实体星星
+	var gained_count := int(summary.get("stars", 0))
 	var star_row := HBoxContainer.new()
 	star_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	star_row.add_theme_constant_override("separation", 14)
+	star_row.add_theme_constant_override("separation", 6)
 	column.add_child(star_row)
-	var gained_star := StarIcon.new(84)
-	gained_star.custom_minimum_size = Vector2(84, 84)
-	gained_star.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	star_row.add_child(gained_star)
-	var gained := UiKit.label("+%d" % int(summary.get("stars", 0)), 64, UiKit.COFFEE)
-	gained.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	star_row.add_child(gained)
+	var star_size := 72 if gained_count <= 5 else 54
+	for index in maxi(gained_count, 1):
+		var gained_star := StarIcon.new(star_size)
+		gained_star.custom_minimum_size = Vector2(star_size, star_size)
+		star_row.add_child(gained_star)
+	if gained_count <= 0:
+		# 一颗没得也别空着：给个灰星，孩子知道今天没拿到
+		(star_row.get_child(0) as StarIcon).color = Color("D9C7B4")
 
 	var total := UiKit.label("You have %d stars now" % SaveData.stars, 26, Color("8C6A55"))
 	total.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -739,7 +743,7 @@ func _answer_greeting(order: Dictionary) -> void:
 		await get_tree().create_timer(1.2).timeout
 		if not is_inside_tree() or _summary_layer != null or session.current.is_empty():
 			return
-	session.complete_greeting()
+	session.complete_greeting(ok)
 	if not ok:
 		session.set_last_sentence_ok(false)
 
@@ -824,7 +828,7 @@ func _finish_greeting_without_mic(reply: String) -> void:
 	await get_tree().create_timer(1.2).timeout
 	if not is_inside_tree() or _summary_layer != null or session.current.is_empty():
 		return
-	session.complete_greeting()
+	session.complete_greeting(false)
 
 ## 是否运行在电视上（Android TV），用于提示佩戴话筒。
 func is_tv_device() -> bool:

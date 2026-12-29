@@ -51,7 +51,7 @@ static func run() -> bool:
 
 	var correct_item := Content.item(target_id)
 	_check(session.choose(correct_item) == ShopSession.Result.CORRECT, "选对返回 CORRECT")
-	_check(SaveData.stars == 1, "选对得 1 星")
+	_check(SaveData.stars == 0, "试错后选对不再给星")
 	_check(session.day_orders_done == 1, "选对推进订单进度")
 
 	for index in 4:
@@ -60,6 +60,7 @@ static func run() -> bool:
 			break
 		session.choose(Content.item(str(session.current.get("id", ""))))
 	_check(counter["correct"] == 5, "完成 5 个正确订单，实际 %d" % counter["correct"])
+	_check(SaveData.stars == 4, "其余 4 单第一次就对共 4 星，实际 %d" % SaveData.stars)
 	_check(not session.finished, "第 5 单后还未日结")
 	session.next_order()
 	_check(counter["finished"] == 1, "触发日结")
