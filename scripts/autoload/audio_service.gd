@@ -8,6 +8,8 @@ var _cache: Dictionary = {}
 var _missing: Dictionary = {}
 var _voice_player: AudioStreamPlayer
 var _sfx_player: AudioStreamPlayer
+## 还在路上（等接口/下载）的朗读任务数，用来避免录音录到刚响起的朗读。
+var _voice_pending := 0
 
 func _ready() -> void:
 	_voice_player = AudioStreamPlayer.new()
@@ -44,6 +46,17 @@ func play_stream(stream: AudioStream) -> void:
 func stop_voice() -> void:
 	if _voice_player != null:
 		_voice_player.stop()
+
+## 朗读是否还没结束：还在等 TTS/音频拉取，或正在播放。
+func voice_busy() -> bool:
+	return _voice_pending > 0 or (_voice_player != null and _voice_player.playing)
+
+## 标记一次「马上要播的朗读」：录音前要等它播完，否则会把喇叭里的声音当孩子回答。
+func begin_pending() -> void:
+	_voice_pending += 1
+
+func end_pending() -> void:
+	_voice_pending = maxi(0, _voice_pending - 1)
 
 func _play(key: String, is_voice: bool) -> void:
 	if is_voice and not voice_enabled():

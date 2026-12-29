@@ -17,8 +17,12 @@ const REPEAT_TARGET_SCORE := 0.5
 ## 问候顾客的期望回答：按句子功能编码匹配；等孩子开口的时长（秒）。
 const GREETING_REPLIES := {"greet.how": "I'm fine, thank you."}
 const REPLY_WINDOW := 5.0
-## 没有语音网关时，用设备麦克风录这么久再交后端转写。
-const MIC_WINDOW := 4.5
+## 没有语音网关时用设备麦克风录多久：一直等孩子说完，连续静音这么久算说完。
+const SILENCE_LIMIT := 3.0
+## 一直没开口时最多等这么久就放弃，避免卡住流程。
+const NO_VOICE_LIMIT := 6.0
+## 录音上限（防止一直有噪音导致不结束）。
+const RECORD_MAX := 15.0
 ## 柜台前排队位置：0 号为正在接待的顾客（离柜台最近），越往后越小、越靠右。
 const QUEUE_SLOTS := [
 	{"center": 300.0, "height": 300.0},
@@ -44,6 +48,7 @@ var _bubble_tail: Panel
 var _bubble_icon: ItemIcon
 var _bubble_text: Label
 var _bubble_caption: Label
+var _mic_badge: MicIcon
 var _stars_label: Label
 var _info_label: Label
 var _toast: Label
@@ -111,6 +116,13 @@ func _build() -> void:
 
 	_build_bubble()
 	_build_hud()
+
+	# 轮到孩子开口时出现的麦克风遮罩（默认隐藏，尺寸为视口的 1/3 × 1/3，贴底部居中）
+	_mic_badge = MicIcon.new()
+	var view := get_viewport_rect().size
+	_mic_badge.size = Vector2(view.x / 3.0, view.y / 3.0)
+	_mic_badge.position = Vector2((view.x - _mic_badge.size.x) * 0.5, view.y - _mic_badge.size.y)
+	add_child(_mic_badge)
 
 	_toast = UiKit.label("", 26, UiKit.DARK)
 	_toast.position = Vector2(0, 590)
@@ -636,33 +648,53 @@ func _ensure_day_plan() -> void:
 	if offline:
 		_toast_message("Offline · last saved day")
 
-## 纯问候顾客：语音网关在线时请孩子用话筒回答，ASR + 后端模型判定；
+## 纯问候顾客：请孩子用话筒回答，ASR + 后端模型判定是否答对；
 ## 答错（或没开口）就展示并朗读正确说法，再算接待完成。
-## 三条收音通道：语音网关 → 设备麦克风录音 + 后端转写 → 都不可用时只播正确说法。
+## 收音优先用设备麦克风（连续静音 3 秒算说完，不设 5 秒上限），没麦克风再退到语音网关。
 func _answer_greeting(order: Dictionary) -> void:
 	var reply := _expected_reply(order)
 	if reply.is_empty():
 		await _finish_greeting_without_mic("")
 		return
+	# 等顾客那句真正读完（含 TTS 拉取时间）再亮遮罩开口，避免录到喇叭里的回声
+	var guard := 0.0
+	while guard < 8.0 and Audio.voice_busy():
+		await get_tree().create_timer(0.1).timeout
+		guard += 0.1
+	if not is_inside_tree():
+		return
+	# 亮话筒遮罩 + 切到「轮到你」提示，同时立刻开始录音
+	_show_listening_prompt()
+	_set_mic_badge(true)
 	var spoken := ""
-	if Speech.is_online():
-		_show_listening_prompt()
-		spoken = await _listen_for_reply(REPLY_WINDOW)
-	elif Backend.enabled() and Mic.start_recording():
-		# 没有语音网关时直接用设备麦克风录音，交后端转写
-		_show_listening_prompt()
-		await get_tree().create_timer(MIC_WINDOW).timeout
-		var wav := Mic.stop_recording()
+	var mic_started := false
+	if Backend.enabled():
+		mic_started = await Mic.begin()
+	_log_mic("greeting sentence=\"%s\" reply=\"%s\" mic=%s gateway=%s device=\"%s\"" % [
+		str(order.get("sentence", "")), reply, mic_started, Speech.is_online(), AudioServer.input_device])
+	if mic_started:
+		var wav := await _record_until_silence()
+		_set_mic_badge(false)
 		if not is_inside_tree():
 			return
 		if not wav.is_empty():
 			_toast_message("Checking your answer...")
 			spoken = await Backend.transcribe_wav(wav)
+		_log_mic("  peak=%.3f voice=%s bytes=%d heard=\"%s\"" % [Mic.peak_max, Mic.has_voice(), wav.size(), spoken])
+		if spoken.is_empty():
+			# 自己看到听到没听到：告诉孩子这次没收进声音（电视上最常见是没戴话筒）
+			_toast_message("I didn't catch that · say it again" if Mic.has_voice() else "I didn't hear you")
+	elif Speech.is_online():
+		spoken = await _listen_for_reply(REPLY_WINDOW)
+		_set_mic_badge(false)
 	else:
-		# 收不到声音：电视上先提醒戴话筒，再把正确说法读一遍
+		# 完全收不到声音：先提醒戴话筒，再把正确说法读一遍
+		_set_mic_badge(false)
 		await _prompt_microphone()
 		await _finish_greeting_without_mic(reply)
 		return
+	print("[SHOP] greeting \"%s\" mic=%s gateway=%s peak=%.3f heard=\"%s\" reply=\"%s\"" % [
+		str(order.get("sentence", "")), mic_started, Speech.is_online(), Mic.peak_max, spoken, reply])
 	if not is_inside_tree() or _summary_layer != null or session.current.is_empty():
 		return
 	var ok := false
@@ -700,19 +732,52 @@ func _show_listening_prompt() -> void:
 	_pop_bubble()
 	_toast_message("Listening...")
 
+## 电视上没有终端可看，把话筒作答的关键数据追加到 user://mic_log.txt，家长/开发排查用。
+func _log_mic(line: String) -> void:
+	var file := FileAccess.open("user://mic_log.txt", FileAccess.READ_WRITE)
+	if file == null:
+		file = FileAccess.open("user://mic_log.txt", FileAccess.WRITE)
+	if file == null:
+		return
+	file.seek_end()
+	file.store_line("%s %s" % [Time.get_datetime_string_from_system(), line])
+	file.close()
+
+## 显示/隐藏话筒遮罩，让孩子知道该对着麦克风说话。
+func _set_mic_badge(visible_now: bool) -> void:
+	if _mic_badge != null:
+		_mic_badge.visible = visible_now
+
+## 录音直到孩子说完：连续静音 3 秒结束；一直没开口则等到上限。
+## 只要录到过一点声音就交出去转写，避免音量偏小被判成"没说话"。
+func _record_until_silence() -> PackedByteArray:
+	var announced := false
+	while is_inside_tree() and Mic.recording:
+		if not announced and Mic.has_voice():
+			announced = true
+			_toast_message("I hear you...")
+		if Mic.has_voice() and Mic.silence_seconds() >= SILENCE_LIMIT:
+			break
+		if not Mic.has_voice() and Mic.elapsed_seconds() >= NO_VOICE_LIMIT:
+			break
+		if Mic.elapsed_seconds() >= RECORD_MAX:
+			break
+		await get_tree().create_timer(0.1).timeout
+	print("[SHOP] record elapsed=%.1f voice=%s peak=%.3f busy=%s" % [
+		Mic.elapsed_seconds(), Mic.has_voice(), Mic.peak_max, Audio.voice_busy()])
+	return Mic.end()
+
 func _show_correct_answer(reply: String) -> void:
 	_bubble_caption.text = "Say:"
 	_bubble_text.text = reply
 	_pop_bubble()
 
-## 电视上没有可用麦克风时提醒佩戴话筒。
+## 没有可用麦克风时提醒佩戴话筒（电视）或检查麦克风（电脑）。
 func _prompt_microphone() -> void:
-	if not is_tv_device():
-		return
 	_bubble_caption.text = "Microphone"
-	_bubble_text.text = "Please wear the microphone."
+	_bubble_text.text = "Please wear the microphone." if is_tv_device() else "Microphone not found."
 	_pop_bubble()
-	_toast_message("Wear the microphone to answer")
+	_toast_message("Wear the microphone to answer" if is_tv_device() else "No microphone · listen and repeat")
 	await get_tree().create_timer(1.8).timeout
 
 ## 无法收音时：展示并朗读正确说法，听过再送客。
@@ -871,13 +936,16 @@ func _play_theme_intro_if_needed() -> void:
 func _play_sentence(order: Dictionary) -> void:
 	if not Audio.voice_enabled():
 		return
+	Audio.begin_pending()
+	var stream: AudioStream = null
 	if session.backend_mode():
-		var stream: AudioStream = await Media.sentence_audio(order)
-		if not is_inside_tree():
-			return
-		if stream != null:
-			Audio.play_stream(stream)
-			return
+		stream = await Media.sentence_audio(order)
+	Audio.end_pending()
+	if not is_inside_tree():
+		return
+	if stream != null:
+		Audio.play_stream(stream)
+		return
 	Audio.play_sentence(str(order.get("id", "")))
 
 func _play_word(order: Dictionary) -> void:
