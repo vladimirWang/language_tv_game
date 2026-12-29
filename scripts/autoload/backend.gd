@@ -116,6 +116,29 @@ func request_json(method: int, path: String, body: Variant = null, timeout: floa
 		return {}
 	return parsed
 
+## 问候顾客的口语回答判定：ASR 文本交给后端模型判断是否说得过去；失败返回空字典。
+func check_reply(question: String, expected: String, answer: String) -> Dictionary:
+	last_error = ""
+	if not enabled() or answer.strip_edges().is_empty():
+		return {}
+	return await request_json(HTTPClient.METHOD_POST, "/api/tv/reply-check", {
+		"question": question,
+		"expected": expected,
+		"answer": answer,
+	}, 4.0)
+
+## 录音（WAV 字节）交后端转写成文字，供问候顾客的口语作答判定；失败返回空串。
+func transcribe_wav(wav: PackedByteArray, lang: String = "en") -> String:
+	last_error = ""
+	if not enabled() or wav.is_empty():
+		return ""
+	var data: Dictionary = await request_json(HTTPClient.METHOD_POST, "/api/speaking/transcribe-base64", {
+		"audio": Marshalls.raw_to_base64(wav),
+		"mime": "audio/wav",
+		"lang": lang,
+	}, 20.0)
+	return str(data.get("text", "")).strip_edges()
+
 ## 把接口的顾客数组转成游戏内的订单数据（与 cafe_content.json 的 item 结构对齐）。
 func items_from_session(session: Dictionary) -> Array:
 	var out: Array = []
@@ -149,6 +172,7 @@ func items_from_session(session: Dictionary) -> Array:
 			"kind": kind,
 			"is_new": kind != "review",
 			"sentence_is_new": bool(customer.get("sentence_is_new", false)),
+			"function_code": str(customer.get("function_code", "")),
 		})
 	return out
 

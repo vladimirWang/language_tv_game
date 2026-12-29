@@ -14,6 +14,11 @@ const FLOOR_Y := 700.0
 ## 跟读：语音网关在线时请孩子复述一句，等这么久没识别到就当听不清、仍算通过。
 const REPEAT_WINDOW := 4.0
 const REPEAT_TARGET_SCORE := 0.5
+## 问候顾客的期望回答：按句子功能编码匹配；等孩子开口的时长（秒）。
+const GREETING_REPLIES := {"greet.how": "I'm fine, thank you."}
+const REPLY_WINDOW := 5.0
+## 没有语音网关时，用设备麦克风录这么久再交后端转写。
+const MIC_WINDOW := 4.5
 ## 柜台前排队位置：0 号为正在接待的顾客（离柜台最近），越往后越小、越靠右。
 const QUEUE_SLOTS := [
 	{"center": 300.0, "height": 300.0},
@@ -52,6 +57,8 @@ var _bubble_token := 0
 var _next_plan: Dictionary = {}
 var _awaiting_repeat := false
 var _repeat_text := ""
+var _awaiting_reply := false
+var _reply_text := ""
 ## 顾客接待完向左离场的速度（像素/秒）：想让他们走快/走慢就改这里。
 var walk_out_speed := 220.0
 
@@ -74,6 +81,9 @@ func _ready() -> void:
 	_rebuild_shelves()
 	_build_queue()
 	_update_hud()
+	if is_tv_device():
+		# 电视没有可用的内置麦克风：开局提醒佩戴话筒，否则问候顾客无法开口作答
+		_toast_message("Wear the microphone to talk to customers")
 	session.start_day()
 	# 后端局的天数/顾客数要等 start_day 之后才确定，这里补一次刷新。
 	_update_hud()
@@ -384,11 +394,8 @@ func _on_order_started(order: Dictionary) -> void:
 	if _summary_layer != null or session.current.is_empty():
 		return
 	if str(order.get("id", "")).is_empty():
-		# 纯问候顾客：没有商品要点，听完这句就算接待完成
-		await get_tree().create_timer(0.9).timeout
-		if not is_inside_tree() or _summary_layer != null or session.current.is_empty():
-			return
-		session.complete_greeting()
+		# 纯问候顾客：语音网关在线时请孩子用话筒回答，答错就播正确说法
+		await _answer_greeting(order)
 		return
 	_busy = false
 	_focus_enabled = true
@@ -629,7 +636,137 @@ func _ensure_day_plan() -> void:
 	if offline:
 		_toast_message("Offline · last saved day")
 
+## 纯问候顾客：语音网关在线时请孩子用话筒回答，ASR + 后端模型判定；
+## 答错（或没开口）就展示并朗读正确说法，再算接待完成。
+## 三条收音通道：语音网关 → 设备麦克风录音 + 后端转写 → 都不可用时只播正确说法。
+func _answer_greeting(order: Dictionary) -> void:
+	var reply := _expected_reply(order)
+	if reply.is_empty():
+		await _finish_greeting_without_mic("")
+		return
+	var spoken := ""
+	if Speech.is_online():
+		_show_listening_prompt()
+		spoken = await _listen_for_reply(REPLY_WINDOW)
+	elif Backend.enabled() and Mic.start_recording():
+		# 没有语音网关时直接用设备麦克风录音，交后端转写
+		_show_listening_prompt()
+		await get_tree().create_timer(MIC_WINDOW).timeout
+		var wav := Mic.stop_recording()
+		if not is_inside_tree():
+			return
+		if not wav.is_empty():
+			_toast_message("Checking your answer...")
+			spoken = await Backend.transcribe_wav(wav)
+	else:
+		# 收不到声音：电视上先提醒戴话筒，再把正确说法读一遍
+		await _prompt_microphone()
+		await _finish_greeting_without_mic(reply)
+		return
+	if not is_inside_tree() or _summary_layer != null or session.current.is_empty():
+		return
+	var ok := false
+	if not spoken.is_empty():
+		ok = Speech.sentence_score(spoken, reply) >= REPEAT_TARGET_SCORE
+		if not ok:
+			# 词面对不上时交给后端模型按语义再判一次（口音、简略回答都能过）
+			var judged: Dictionary = await Backend.check_reply(str(order.get("sentence", "")), reply, spoken)
+			if not is_inside_tree():
+				return
+			ok = not judged.is_empty() and bool(judged.get("ok", false))
+	if ok:
+		_set_shopkeeper_mood("happy")
+		_bubble_caption.text = "Nice!"
+		_bubble_text.text = "Great answer!"
+		_pop_bubble()
+		Audio.play_sfx("sfx_correct")
+	else:
+		# 答错不惩罚：把正确说法显示出来并读一遍，孩子听过再走
+		_show_correct_answer(reply)
+		await _speak_text(reply)
+		if not is_inside_tree():
+			return
+		await get_tree().create_timer(1.2).timeout
+		if not is_inside_tree() or _summary_layer != null or session.current.is_empty():
+			return
+	session.complete_greeting()
+	if not ok:
+		session.set_last_sentence_ok(false)
+
+## 提示轮到孩子说话，并在 HUD 上显示正在听。
+func _show_listening_prompt() -> void:
+	_bubble_caption.text = "Your turn!"
+	_bubble_text.text = "Answer the customer."
+	_pop_bubble()
+	_toast_message("Listening...")
+
+func _show_correct_answer(reply: String) -> void:
+	_bubble_caption.text = "Say:"
+	_bubble_text.text = reply
+	_pop_bubble()
+
+## 电视上没有可用麦克风时提醒佩戴话筒。
+func _prompt_microphone() -> void:
+	if not is_tv_device():
+		return
+	_bubble_caption.text = "Microphone"
+	_bubble_text.text = "Please wear the microphone."
+	_pop_bubble()
+	_toast_message("Wear the microphone to answer")
+	await get_tree().create_timer(1.8).timeout
+
+## 无法收音时：展示并朗读正确说法，听过再送客。
+func _finish_greeting_without_mic(reply: String) -> void:
+	_show_correct_answer(reply if not reply.is_empty() else "Hello!")
+	await _speak_text(_bubble_text.text)
+	if not is_inside_tree():
+		return
+	await get_tree().create_timer(1.2).timeout
+	if not is_inside_tree() or _summary_layer != null or session.current.is_empty():
+		return
+	session.complete_greeting()
+
+## 是否运行在电视上（Android TV），用于提示佩戴话筒。
+func is_tv_device() -> bool:
+	return OS.get_name() == "Android"
+
+## 问候顾客的期望回答：按句子功能编码取；认不出就不考口语。
+func _expected_reply(order: Dictionary) -> String:
+	var code := str(order.get("function_code", ""))
+	if GREETING_REPLIES.has(code):
+		return str(GREETING_REPLIES[code])
+	if str(order.get("sentence", "")).to_lower().begins_with("how are you"):
+		return "I'm fine, thank you."
+	return ""
+
+## 等孩子开口回答问题，返回识别到的文本；超时返回空串。
+func _listen_for_reply(window: float) -> String:
+	_reply_text = ""
+	_awaiting_reply = true
+	var waited := 0.0
+	while waited < window and _reply_text.is_empty():
+		await get_tree().create_timer(0.1).timeout
+		if not is_inside_tree():
+			_awaiting_reply = false
+			return ""
+		waited += 0.1
+	_awaiting_reply = false
+	return _reply_text
+
+## 用 TTS 读一段文本（播报正确回答）。
+func _speak_text(text: String) -> void:
+	if not Audio.voice_enabled() or text.is_empty():
+		return
+	var stream: AudioStream = await Media.sentence_audio({"sentence": text, "sentence_audio_url": ""})
+	if not is_inside_tree():
+		return
+	if stream != null:
+		Audio.play_stream(stream)
+
 func _on_speech_result(text: String) -> void:
+	if _awaiting_reply:
+		_reply_text = text
+		return
 	if _awaiting_repeat:
 		_repeat_text = text
 		return

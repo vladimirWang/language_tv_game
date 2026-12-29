@@ -23,6 +23,7 @@ JoyCon="*res://scripts/autoload/joycon_service.gd"
 Backend="*res://scripts/autoload/backend.gd"
 Media="*res://scripts/autoload/media.gd"
 GameFlow="*res://scripts/autoload/game_flow.gd"
+Mic="*res://scripts/autoload/mic_service.gd"
 
 [display]
 
