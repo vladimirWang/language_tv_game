@@ -77,6 +77,12 @@ func _capture(target: String) -> void:
 		GameFlow.goto("parent")
 		await get_tree().create_timer(0.2).timeout
 		GameFlow.current_screen.call("_build_menu")
+	elif target == "calendar":
+		GameFlow.goto("parent")
+		await get_tree().create_timer(0.3).timeout
+		GameFlow.current_screen.call("_build_menu")
+		await get_tree().create_timer(0.2).timeout
+		GameFlow.current_screen.call("_open_calendar")
 	elif target == "summary":
 		# 调试：直接弹出当日结算，方便检查版式
 		GameFlow.goto("shop")

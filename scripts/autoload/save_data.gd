@@ -12,6 +12,8 @@ var day_index: int = 1
 var unlocked_shelves: Array = []
 var word_stats: Dictionary = {}
 var settings: Dictionary = {}
+## 真实日期（YYYY-MM-DD）→ {max, min, seconds}：家长日历用。
+var day_log: Dictionary = {}
 
 func _ready() -> void:
 	load_save()
@@ -44,6 +46,7 @@ func load_save() -> void:
 	word_stats = {}
 	settings = default_settings()
 	unlocked_shelves = default_shelves()
+	day_log = {}
 
 	if not FileAccess.file_exists(SAVE_PATH):
 		return
@@ -73,6 +76,9 @@ func load_save() -> void:
 	var saved_stats: Variant = data.get("word_stats", {})
 	if typeof(saved_stats) == TYPE_DICTIONARY:
 		word_stats = saved_stats
+	var saved_log: Variant = data.get("day_log", {})
+	if typeof(saved_log) == TYPE_DICTIONARY:
+		day_log = saved_log
 	var saved_settings: Variant = data.get("settings", {})
 	if typeof(saved_settings) == TYPE_DICTIONARY:
 		for key in saved_settings.keys():
@@ -93,6 +99,7 @@ func to_dict() -> Dictionary:
 		"unlocked_shelves": unlocked_shelves,
 		"word_stats": word_stats,
 		"settings": settings,
+		"day_log": day_log,
 	}
 
 func save() -> void:
@@ -142,6 +149,36 @@ func record_day_done() -> void:
 	day_index += 1
 	save()
 
+## 今天的真实日期，日历按这个分组。
+func today_key() -> String:
+	return Time.get_date_string_from_system()
+
+## 记一局得到的星：更新当天最高/最低星数。
+func log_day_stars(amount: int) -> void:
+	var key := today_key()
+	var entry: Dictionary = day_log.get(key, {})
+	if entry.is_empty():
+		entry = {"max": amount, "min": amount}
+	else:
+		entry["max"] = maxi(int(entry.get("max", amount)), amount)
+		entry["min"] = mini(int(entry.get("min", amount)), amount)
+	day_log[key] = entry
+	save()
+
+## 累加当天在经营界面的时长（秒）。
+func log_play_seconds(seconds: float) -> void:
+	if seconds <= 0.0:
+		return
+	var key := today_key()
+	var entry: Dictionary = day_log.get(key, {})
+	entry["seconds"] = float(entry.get("seconds", 0.0)) + seconds
+	day_log[key] = entry
+	save()
+
+func day_entry(key: String) -> Dictionary:
+	var raw: Variant = day_log.get(key, {})
+	return raw if typeof(raw) == TYPE_DICTIONARY else {}
+
 func is_shelf_unlocked(shelf_id: String) -> bool:
 	return unlocked_shelves.has(shelf_id)
 
@@ -159,6 +196,7 @@ func reset_progress() -> void:
 	day_index = 1
 	word_stats = {}
 	unlocked_shelves = default_shelves()
+	day_log = {}
 	save()
 
 func set_setting(key: String, value: Variant) -> void:

@@ -3,9 +3,18 @@ extends ScreenBase
 ## 可关闭语音、语音识别、体感入口，调整每日订单数，重置进度，做遥控器按键测试。
 
 const ROW_WIDTH := 660.0
-const ROW_HEIGHT := 58.0
-const ROW_TOP := 176.0
-const ROW_GAP := 62.0
+const ROW_HEIGHT := 54.0
+const ROW_TOP := 168.0
+const ROW_GAP := 54.0
+const ROW_COUNT := 8
+
+## 使用日历经度：7 列，单元格里只放数字（最高星红、最低星绿）与时长。
+const CAL_COLS := 7
+const CAL_CELL_W := 152.0
+const CAL_CELL_H := 76.0
+const CAL_CELL_GAP := 8.0
+const CAL_LEFT := 84.0
+const CAL_TOP := 148.0
 
 var _state := "gate"
 var _focus := 0
@@ -22,6 +31,9 @@ var _progress_text := ""
 var _toast: Label
 var _test_panel: Control
 var _test_label: Label
+var _cal_layer: Control
+var _cal_year := 2026
+var _cal_month := 1
 var _reset_armed := false
 var _last_event_text := ""
 
@@ -83,6 +95,7 @@ func _build_menu() -> void:
 		child.queue_free()
 	_rows.clear()
 	_gate_buttons.clear()
+	_cal_layer = null
 
 	var bg := ColorRect.new()
 	bg.color = Color("FFF4E2")
@@ -95,7 +108,7 @@ func _build_menu() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(title)
 
-	for index in 7:
+	for index in ROW_COUNT:
 		var row := FocusButton.new("", Vector2(ROW_WIDTH, ROW_HEIGHT))
 		row.position = Vector2((1280 - ROW_WIDTH) * 0.5, ROW_TOP + index * ROW_GAP)
 		add_child(row)
@@ -143,6 +156,7 @@ func _row_labels() -> Array:
 		{"text": "Motion (Joy-Con)", "value": "On (no device)" if motion_on else "Off", "editable": true},
 		{"text": "Orders per day", "value": str(orders), "editable": true},
 		{"text": "Reset progress", "value": "Press OK twice" if _reset_armed else "", "editable": false},
+		{"text": "Usage calendar", "value": _format_minutes(_today_seconds()), "editable": false},
 		{"text": "Remote input test", "value": _last_event_text, "editable": false},
 		{"text": "Back to title", "value": "", "editable": false},
 	]
@@ -213,6 +227,149 @@ func _change_value(direction: int) -> void:
 		SaveData.set_setting("orders_per_day", options[pos])
 	_refresh_rows()
 
+## 今天（真实日期）累计在经营界面的时长。
+func _today_seconds() -> float:
+	return float(SaveData.day_entry(SaveData.today_key()).get("seconds", 0.0))
+
+func _format_minutes(seconds: float) -> String:
+	var minutes := int(seconds / 60.0)
+	if minutes <= 0:
+		return "<1m" if seconds > 0.0 else "0m"
+	if minutes < 60:
+		return "%dm" % minutes
+	return "%dh%02dm" % [minutes / 60, minutes % 60]
+
+## 使用日历：按真实日期看当天最高星（红）、最低星（绿）与游玩时长。
+func _open_calendar() -> void:
+	var today := Time.get_datetime_dict_from_system()
+	_cal_year = int(today.get("year", 2026))
+	_cal_month = int(today.get("month", 1))
+	_state = "calendar"
+	_build_calendar()
+
+func _shift_month(direction: int) -> void:
+	_cal_month += direction
+	if _cal_month < 1:
+		_cal_month = 12
+		_cal_year -= 1
+	elif _cal_month > 12:
+		_cal_month = 1
+		_cal_year += 1
+	_build_calendar()
+
+func _build_calendar() -> void:
+	if _cal_layer != null and is_instance_valid(_cal_layer):
+		_cal_layer.queue_free()
+	_cal_layer = Control.new()
+	UiKit.fill(_cal_layer)
+	add_child(_cal_layer)
+
+	var bg := ColorRect.new()
+	bg.color = Color("FFF4E2")
+	UiKit.fill(bg)
+	_cal_layer.add_child(bg)
+
+	var title := UiKit.label("%s %d" % [MONTH_NAMES[clampi(_cal_month, 1, 12) - 1], _cal_year], 38, UiKit.COFFEE)
+	title.position = Vector2(0, 30)
+	title.size = Vector2(1280, 52)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cal_layer.add_child(title)
+
+	var legend := UiKit.label("Most stars (red)   Fewest stars (green)   Time played", 20, Color("8C6A55"))
+	legend.position = Vector2(0, 78)
+	legend.size = Vector2(1280, 28)
+	legend.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cal_layer.add_child(legend)
+
+	var weekdays := ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+	for index in weekdays.size():
+		var head := UiKit.label(weekdays[index], 20, Color("A98563"))
+		head.position = Vector2(CAL_LEFT + index * (CAL_CELL_W + CAL_CELL_GAP), CAL_TOP - 28)
+		head.size = Vector2(CAL_CELL_W, 24)
+		head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_cal_layer.add_child(head)
+
+	for cell in _calendar_cells():
+		_cal_layer.add_child(_calendar_cell(cell))
+
+	var hint := UiKit.label("Left / Right: month     Back: settings", 20, Color("8C6A55"))
+	hint.position = Vector2(0, 664)
+	hint.size = Vector2(1280, 26)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cal_layer.add_child(hint)
+
+## 当前月份每天落在第几格（0=周日）。
+func _calendar_cells() -> Array:
+	var out: Array = []
+	var first := Time.get_unix_time_from_datetime_dict({
+		"year": _cal_year, "month": _cal_month, "day": 1, "hour": 12,
+	})
+	var lead := int(Time.get_datetime_dict_from_unix_time(first).get("weekday", 0))
+	var days := _days_in_month(_cal_month, _cal_year)
+	for index in days:
+		out.append({"day": index + 1, "slot": lead + index})
+	return out
+
+const MONTH_NAMES := [
+	"January", "February", "March", "April", "May", "June",
+	"July", "August", "September", "October", "November", "December",
+]
+
+func _days_in_month(month: int, year: int) -> int:
+	if month == 2:
+		var leap := (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
+		return 29 if leap else 28
+	if month in [4, 6, 9, 11]:
+		return 30
+	return 31
+
+func _calendar_cell(cell: Dictionary) -> Control:
+	var slot := int(cell["slot"])
+	var panel := UiKit.panel(Color("FFFBF2"), 12, Color("EBD7BE"), 2)
+	panel.position = Vector2(
+		CAL_LEFT + (slot % CAL_COLS) * (CAL_CELL_W + CAL_CELL_GAP),
+		CAL_TOP + (slot / CAL_COLS) * (CAL_CELL_H + CAL_CELL_GAP)
+	)
+	panel.size = Vector2(CAL_CELL_W, CAL_CELL_H)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var key := "%04d-%02d-%02d" % [_cal_year, _cal_month, int(cell["day"])]
+	var entry := SaveData.day_entry(key)
+	if entry.is_empty():
+		var empty := UiKit.label(str(cell["day"]), 20, Color("C9B7A4"))
+		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		panel.add_child(empty)
+		return panel
+
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 7)
+	panel.add_child(margin)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 2)
+	margin.add_child(column)
+
+	var top := HBoxContainer.new()
+	column.add_child(top)
+	var day_label := UiKit.label(str(cell["day"]), 20, UiKit.DARK)
+	day_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(day_label)
+	top.add_child(UiKit.label(_format_minutes(float(entry.get("seconds", 0.0))), 15, Color("A98563")))
+
+	var stars_row := HBoxContainer.new()
+	stars_row.add_theme_constant_override("separation", 12)
+	column.add_child(stars_row)
+	stars_row.add_child(UiKit.label(str(int(entry.get("max", 0))), 26, Color("D9534F")))
+	stars_row.add_child(UiKit.label(str(int(entry.get("min", 0))), 26, Color("3F9A6E")))
+	return panel
+
+func _close_calendar() -> void:
+	if _cal_layer != null and is_instance_valid(_cal_layer):
+		_cal_layer.queue_free()
+	_cal_layer = null
+	_build_menu()
+
 func _activate_row() -> void:
 	match _focus:
 		0, 1, 2:
@@ -229,8 +386,10 @@ func _activate_row() -> void:
 				_reset_armed = true
 			_refresh_rows()
 		5:
-			_open_test()
+			_open_calendar()
 		6:
+			_open_test()
+		7:
 			GameFlow.goto("title")
 
 func _open_test() -> void:
@@ -308,6 +467,18 @@ func handle_action(action: String) -> void:
 		return
 
 	if _state == "test":
+		return
+
+	if _state == "calendar":
+		if action == "left":
+			Audio.play_sfx("sfx_click")
+			_shift_month(-1)
+		elif action == "right":
+			Audio.play_sfx("sfx_click")
+			_shift_month(1)
+		elif action == "confirm" or action == "cancel":
+			Audio.play_sfx("sfx_click")
+			_close_calendar()
 		return
 
 	if action == "up":

@@ -25,6 +25,8 @@ const NO_VOICE_LIMIT := 6.0
 const RECORD_MAX := 15.0
 ## 开局检测话筒时给语音网关的连接等待（秒）。
 const MIC_CHECK_WAIT := 3.0
+## 开业时长：进入经营界面即开始计时，家长日历按真实日期统计。
+const PLAY_FLUSH_INTERVAL := 15.0
 ## 柜台前排队位置：0 号为正在接待的顾客（离柜台最近），越往后越小、越靠右。
 const QUEUE_SLOTS := [
 	{"center": 300.0, "height": 300.0},
@@ -70,6 +72,20 @@ var _reply_target := ""
 var _reply_updated := 0
 ## 顾客接待完向左离场的速度（像素/秒）：想让他们走快/走慢就改这里。
 var walk_out_speed := 220.0
+## 本次在经营界面待了多少秒（攒够一段时间再落盘）。
+var _play_seconds := 0.0
+
+## 在经营界面的每一帧都计时，家长日历据此显示使用时长。
+func _process(delta: float) -> void:
+	_play_seconds += delta
+	if _play_seconds >= PLAY_FLUSH_INTERVAL:
+		SaveData.log_play_seconds(_play_seconds)
+		_play_seconds = 0.0
+
+func _exit_tree() -> void:
+	if _play_seconds > 0.0:
+		SaveData.log_play_seconds(_play_seconds)
+		_play_seconds = 0.0
 
 func _ready() -> void:
 	_build()
@@ -501,6 +517,8 @@ func _on_wrong(order: Dictionary, chosen: Dictionary) -> void:
 func _on_day_finished(summary: Dictionary) -> void:
 	_busy = true
 	_focus_enabled = false
+	# 家长日历：记下这一天真正得到的星（最高/最低由存档侧统计）
+	SaveData.log_day_stars(int(summary.get("stars", 0)))
 	_show_summary(summary)
 	await _report_day(summary)
 
