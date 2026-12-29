@@ -52,6 +52,8 @@ var _bubble_token := 0
 var _next_plan: Dictionary = {}
 var _awaiting_repeat := false
 var _repeat_text := ""
+## 顾客接待完向左离场的速度（像素/秒）：想让他们走快/走慢就改这里。
+var walk_out_speed := 220.0
 
 func _ready() -> void:
 	_build()
@@ -217,15 +219,18 @@ func _current_customer() -> CustomerView:
 	var node: CustomerView = _queue[0]["node"]
 	return node if is_instance_valid(node) else null
 
-## 接待完的顾客向右走出画面，后面的顾客往前补位。
+## 接待完的顾客向左走出画面，后面的顾客往前补位；离场速度见 walk_out_speed。
 func _customer_walks_out() -> void:
 	var node := _current_customer()
 	if node == null:
 		_queue.clear()
 		return
 	node.set_mood("walking")
+	var exit_x := -node.size.x - 60.0
+	var distance := maxf(node.position.x - exit_x, 1.0)
+	var duration := clampf(distance / maxf(walk_out_speed, 10.0), 0.2, 8.0)
 	var tween := create_tween()
-	tween.tween_property(node, "position:x", 1420.0, 0.9).set_ease(Tween.EASE_IN)
+	tween.tween_property(node, "position:x", exit_x, duration).set_ease(Tween.EASE_IN)
 	await tween.finished
 	if not is_inside_tree():
 		return
