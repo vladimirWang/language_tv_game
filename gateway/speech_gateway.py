@@ -19,9 +19,11 @@
 import argparse
 import asyncio
 import json
+import queue
 import socket
 import subprocess
 import sys
+import threading
 
 try:
     import websockets
@@ -103,21 +105,63 @@ def recognizer_loop(args, loop):
         "-f", "S16_LE", "-r", str(args.sample_rate), "-c", "1", "-t", "raw",
     ]
     print("开始录音:", " ".join(cmd), flush=True)
-    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, bufsize=0)
+    last_partial = ""
+    idle_chunks = 0
     while True:
-        chunk = process.stdout.read(4000)
-        if not chunk:
-            print("录音进程退出，重新启动", flush=True)
-            process = subprocess.Popen(cmd, stdout=subprocess.PIPE, bufsize=0)
-            continue
-        if rec.AcceptWaveform(chunk):
-            text = json.loads(rec.Result()).get("text", "")
-            if text:
-                asyncio.run_coroutine_threadsafe(broadcast(text), loop)
-        else:
+        # 录音必须由单独线程持续排空，识别（lgraph 模型）慢的时候否则会 overrun 丢音
+        process = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, bufsize=0, stderr=subprocess.DEVNULL
+        )
+        chunks = queue.Queue(maxsize=240)
+
+        def pump(proc=process, sink=chunks):
+            while True:
+                data = proc.stdout.read(4000)
+                if not data:
+                    break
+                try:
+                    sink.put(data, timeout=1.0)
+                except queue.Full:
+                    # 识别严重滞后时丢块，保证 ALSA 缓冲不被拖垮
+                    pass
+            try:
+                sink.put(None, timeout=1.0)
+            except queue.Full:
+                pass
+
+        threading.Thread(target=pump, daemon=True).start()
+        while True:
+            chunk = chunks.get()
+            if chunk is None:
+                print("录音进程退出，重新启动", flush=True)
+                last_partial = ""
+                idle_chunks = 0
+                break
+            if rec.AcceptWaveform(chunk):
+                text = json.loads(rec.Result()).get("text", "")
+                if text:
+                    asyncio.run_coroutine_threadsafe(broadcast(text), loop)
+                if last_partial:
+                    print(flush=True)
+                last_partial = ""
+                idle_chunks = 0
+                continue
             partial = json.loads(rec.PartialResult()).get("partial", "")
-            if partial:
+            if partial and partial != last_partial:
                 print("\r…", partial, end="", flush=True)
+                last_partial = partial
+                idle_chunks = 0
+                # 短句（如 I'm fine）常常等不到端点，部分结果也推给电视，由游戏取最贴近的一条
+                asyncio.run_coroutine_threadsafe(broadcast(partial), loop)
+            elif last_partial:
+                idle_chunks += 1
+                # 4000 字节约 0.125 秒：1.2 秒没有新词就把最后一句定稿补发
+                if idle_chunks * 0.125 >= 1.2:
+                    text = last_partial
+                    last_partial = ""
+                    idle_chunks = 0
+                    print(flush=True)
+                    asyncio.run_coroutine_threadsafe(broadcast(text), loop)
 
 
 async def mock_loop(words, interval):

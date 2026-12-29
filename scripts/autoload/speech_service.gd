@@ -11,6 +11,10 @@ const DISCOVER_REQUEST := "DONGDONG_CAFE_DISCOVER"
 const DISCOVER_REPLY := "DONGDONG_CAFE_GATEWAY"
 const DISCOVER_INTERVAL := 1.5
 const DISCOVER_ATTEMPTS := 40
+## 连上 WebSocket 的超时：网关没启动时避免一直停在 Connecting...
+const CONNECT_TIMEOUT := 6.0
+## 未连上时重试间隔（秒）。
+const RETRY_INTERVAL := 15.0
 
 var _socket := WebSocketPeer.new()
 var _udp := PacketPeerUDP.new()
@@ -21,6 +25,8 @@ var _discover_count := 0
 var _status := "off"
 var _url := ""
 var _last_error := 0
+var _connect_started := 0.0
+var _retry_timer := 0.0
 
 func _ready() -> void:
 	apply_settings()
@@ -56,11 +62,16 @@ func connect_gateway(url: String) -> void:
 	if err != OK:
 		_last_error = err
 		push_warning("[SPEECH] connect_to_url 失败 %d: %s" % [err, url])
-		_set_status("error")
+		_set_status("timeout")
 		return
 	_active = true
+	_connect_started = _now()
 	_set_status("connecting")
 	print("[SPEECH] 连接网关 ", url)
+
+## 当前时间（秒），用于连接超时判断。
+func _now() -> float:
+	return float(Time.get_ticks_msec()) / 1000.0
 
 func disconnect_gateway() -> void:
 	if _socket.get_ready_state() != WebSocketPeer.STATE_CLOSED:
@@ -111,9 +122,21 @@ func _process(delta: float) -> void:
 				break
 
 	if not _active:
+		# 没连上/连不上时定期重试，家长页不会一直卡在 Connecting...
+		if _status in ["not_found", "offline", "timeout", "error"]:
+			_retry_timer += delta
+			if _retry_timer >= RETRY_INTERVAL:
+				_retry_timer = 0.0
+				apply_settings()
 		return
 	_socket.poll()
 	var state := _socket.get_ready_state()
+	if state == WebSocketPeer.STATE_CONNECTING and _now() - _connect_started >= CONNECT_TIMEOUT:
+		# 网关进程没起或地址写错：主动放弃，交给重试逻辑
+		_active = false
+		_socket.close()
+		_set_status("timeout")
+		return
 	if state == WebSocketPeer.STATE_OPEN:
 		if _status != "online":
 			_set_status("online")
@@ -154,6 +177,8 @@ func status_text() -> String:
 			return "Offline"
 		"not_found":
 			return "No gateway"
+		"timeout":
+			return "No gateway · retrying"
 		_:
 			return "Error %d" % _last_error
 

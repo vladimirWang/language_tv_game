@@ -66,6 +66,9 @@ var _awaiting_repeat := false
 var _repeat_text := ""
 var _awaiting_reply := false
 var _reply_text := ""
+## 期望回答：网关会连续推部分识别结果，用它挑最贴近的一条。
+var _reply_target := ""
+var _reply_updated := 0
 ## 顾客接待完向左离场的速度（像素/秒）：想让他们走快/走慢就改这里。
 var walk_out_speed := 220.0
 
@@ -677,7 +680,7 @@ func _answer_greeting(order: Dictionary) -> void:
 		str(order.get("sentence", "")), reply, gateway, mic_started, AudioServer.input_device])
 	if gateway:
 		# 树莓派上的话筒：识别结果由语音网关推回来
-		spoken = await _listen_for_reply(REPLY_WINDOW)
+		spoken = await _listen_for_reply(REPLY_WINDOW, reply)
 		_set_mic_badge(false)
 		_log_mic("  gateway heard=\"%s\"" % spoken)
 	elif mic_started:
@@ -827,16 +830,25 @@ func _expected_reply(order: Dictionary) -> String:
 	return ""
 
 ## 等孩子开口回答问题，返回识别到的文本；超时返回空串。
-func _listen_for_reply(window: float) -> String:
+## 等网关推识别结果：网关会连推多段部分结果，取最贴近期望回答的那条；
+## 说得够好就立刻收尾，说完了但对不上也提前结束，别让孩子干等。
+func _listen_for_reply(window: float, expected: String) -> String:
 	_reply_text = ""
+	_reply_target = expected
+	_reply_updated = Time.get_ticks_msec()
 	_awaiting_reply = true
 	var waited := 0.0
-	while waited < window and _reply_text.is_empty():
+	while waited < window:
 		await get_tree().create_timer(0.1).timeout
 		if not is_inside_tree():
-			_awaiting_reply = false
-			return ""
+			break
 		waited += 0.1
+		if _reply_text.is_empty():
+			continue
+		if Speech.sentence_score(_reply_text, expected) >= REPEAT_TARGET_SCORE:
+			break
+		if Time.get_ticks_msec() - _reply_updated >= 1500:
+			break
 	_awaiting_reply = false
 	return _reply_text
 
@@ -852,7 +864,10 @@ func _speak_text(text: String) -> void:
 
 func _on_speech_result(text: String) -> void:
 	if _awaiting_reply:
-		_reply_text = text
+		# 部分结果会一段段变长，保留最接近目标回答的那条
+		if Speech.sentence_score(text, _reply_target) >= Speech.sentence_score(_reply_text, _reply_target):
+			_reply_text = text
+			_reply_updated = Time.get_ticks_msec()
 		return
 	if _awaiting_repeat:
 		_repeat_text = text
