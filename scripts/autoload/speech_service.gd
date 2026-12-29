@@ -26,7 +26,13 @@ func _ready() -> void:
 	apply_settings()
 
 func apply_settings() -> void:
-	var want := bool(SaveData.settings.get("speech", false))
+	# 电视上默认打开：话筒接在树莓派上，识别结果只能靠语音网关推回来；
+	# 电脑上按家长设置开关，避免误连到局域网里的网关。
+	var want := (
+		bool(SaveData.settings.get("speech", false))
+		or OS.get_name() == "Android"
+		or not SaveData.effective_gateway_url().is_empty()
+	)
 	if not want:
 		stop_all()
 		return

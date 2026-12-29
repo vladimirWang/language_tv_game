@@ -59,6 +59,10 @@ func _process(_delta: float) -> void:
 		_voice_seen = true
 		_last_voice_msec = Time.get_ticks_msec()
 
+## 系统是否有输入设备（不检查录音权限），开局检测话筒用。
+func has_device() -> bool:
+	return not AudioServer.get_input_device_list().is_empty()
+
 ## 系统是否有可用麦克风（安卓还要确认录音权限已授予）。
 func has_input() -> bool:
 	if OS.get_name() == "Android":

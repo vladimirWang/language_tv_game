@@ -23,6 +23,8 @@ const SILENCE_LIMIT := 3.0
 const NO_VOICE_LIMIT := 6.0
 ## 录音上限（防止一直有噪音导致不结束）。
 const RECORD_MAX := 15.0
+## 开局检测话筒时给语音网关的连接等待（秒）。
+const MIC_CHECK_WAIT := 3.0
 ## 柜台前排队位置：0 号为正在接待的顾客（离柜台最近），越往后越小、越靠右。
 const QUEUE_SLOTS := [
 	{"center": 300.0, "height": 300.0},
@@ -86,9 +88,9 @@ func _ready() -> void:
 	_rebuild_shelves()
 	_build_queue()
 	_update_hud()
-	if is_tv_device():
-		# 电视没有可用的内置麦克风：开局提醒佩戴话筒，否则问候顾客无法开口作答
-		_toast_message("Wear the microphone to talk to customers")
+	await _check_microphone()
+	if not is_inside_tree():
+		return
 	session.start_day()
 	# 后端局的天数/顾客数要等 start_day 之后才确定，这里补一次刷新。
 	_update_hud()
@@ -667,12 +669,18 @@ func _answer_greeting(order: Dictionary) -> void:
 	_show_listening_prompt()
 	_set_mic_badge(true)
 	var spoken := ""
+	var gateway := Speech.is_online()
 	var mic_started := false
-	if Backend.enabled():
+	if not gateway and Backend.enabled():
 		mic_started = await Mic.begin()
-	_log_mic("greeting sentence=\"%s\" reply=\"%s\" mic=%s gateway=%s device=\"%s\"" % [
-		str(order.get("sentence", "")), reply, mic_started, Speech.is_online(), AudioServer.input_device])
-	if mic_started:
+	_log_mic("greeting sentence=\"%s\" reply=\"%s\" gateway=%s mic=%s device=\"%s\"" % [
+		str(order.get("sentence", "")), reply, gateway, mic_started, AudioServer.input_device])
+	if gateway:
+		# 树莓派上的话筒：识别结果由语音网关推回来
+		spoken = await _listen_for_reply(REPLY_WINDOW)
+		_set_mic_badge(false)
+		_log_mic("  gateway heard=\"%s\"" % spoken)
+	elif mic_started:
 		var wav := await _record_until_silence()
 		_set_mic_badge(false)
 		if not is_inside_tree():
@@ -684,17 +692,14 @@ func _answer_greeting(order: Dictionary) -> void:
 		if spoken.is_empty():
 			# 自己看到听到没听到：告诉孩子这次没收进声音（电视上最常见是没戴话筒）
 			_toast_message("I didn't catch that · say it again" if Mic.has_voice() else "I didn't hear you")
-	elif Speech.is_online():
-		spoken = await _listen_for_reply(REPLY_WINDOW)
-		_set_mic_badge(false)
 	else:
 		# 完全收不到声音：先提醒戴话筒，再把正确说法读一遍
 		_set_mic_badge(false)
 		await _prompt_microphone()
 		await _finish_greeting_without_mic(reply)
 		return
-	print("[SHOP] greeting \"%s\" mic=%s gateway=%s peak=%.3f heard=\"%s\" reply=\"%s\"" % [
-		str(order.get("sentence", "")), mic_started, Speech.is_online(), Mic.peak_max, spoken, reply])
+	print("[SHOP] greeting \"%s\" gateway=%s mic=%s peak=%.3f heard=\"%s\" reply=\"%s\"" % [
+		str(order.get("sentence", "")), gateway, mic_started, Mic.peak_max, spoken, reply])
 	if not is_inside_tree() or _summary_layer != null or session.current.is_empty():
 		return
 	var ok := false
@@ -724,6 +729,23 @@ func _answer_greeting(order: Dictionary) -> void:
 	session.complete_greeting()
 	if not ok:
 		session.set_last_sentence_ok(false)
+
+## 开局检测话筒：电视上的话筒接在树莓派，只有语音网关在线才算连上；电脑看设备输入。
+func _check_microphone() -> void:
+	var waited := 0.0
+	while waited < MIC_CHECK_WAIT and not Speech.is_online():
+		await get_tree().create_timer(0.2).timeout
+		waited += 0.2
+		if not is_inside_tree():
+			return
+	var ready := Speech.is_online() or (not is_tv_device() and Mic.has_device())
+	_log_mic("mic check ok=%s gateway=%s device=%s" % [ready, Speech.is_online(), Mic.has_device()])
+	if ready:
+		return
+	_toast_message("Microphone not connected · check the gateway")
+	_bubble_caption.text = "Microphone"
+	_bubble_text.text = "Please connect the microphone, then talk to customers."
+	_pop_bubble()
 
 ## 提示轮到孩子说话，并在 HUD 上显示正在听。
 func _show_listening_prompt() -> void:
