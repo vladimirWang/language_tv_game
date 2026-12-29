@@ -10,6 +10,7 @@ var orders_per_day: int = 5
 var hint_after_wrong: int = 2
 var gateway_url: String = ""
 var joycon_url: String = ""
+var api_base: String = ""
 var load_error: String = ""
 
 func _ready() -> void:
@@ -37,6 +38,7 @@ func load_content() -> bool:
 	hint_after_wrong = int(data.get("hint_after_wrong", 2))
 	gateway_url = str(data.get("gateway_url", "")).strip_edges()
 	joycon_url = str(data.get("joycon_url", "")).strip_edges()
+	api_base = str(data.get("api_base", "")).strip_edges()
 
 	for entry in data.get("items", []):
 		if typeof(entry) != TYPE_DICTIONARY:

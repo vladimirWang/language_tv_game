@@ -34,6 +34,13 @@ func play_voice(key: String) -> void:
 func play_sfx(key: String) -> void:
 	_play(key, false)
 
+## 播放后端拉取下来的语音（词条读音 / 句子朗读）。
+func play_stream(stream: AudioStream) -> void:
+	if stream == null or not voice_enabled():
+		return
+	_voice_player.stream = stream
+	_voice_player.play()
+
 func stop_voice() -> void:
 	if _voice_player != null:
 		_voice_player.stop()

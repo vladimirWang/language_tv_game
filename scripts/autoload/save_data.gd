@@ -23,6 +23,8 @@ func default_settings() -> Dictionary:
 		"motion": false,
 		"gateway_url": "",
 		"joycon_url": "",
+		"api_base": "",
+		"device_id": "",
 		"orders_per_day": 0,
 	}
 

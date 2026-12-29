@@ -38,6 +38,16 @@ func _process(delta: float) -> void:
 		_time += delta
 		queue_redraw()
 
+## 后端商品配图异步加载；失败就保留本地矢量图标。
+func _ready() -> void:
+	var url := str(item.get("image_url", ""))
+	if url.is_empty():
+		return
+	var picture: Texture2D = await Media.image(url)
+	if picture == null or not is_instance_valid(_icon) or not is_inside_tree():
+		return
+	_icon.texture = picture
+
 func _update_anim() -> void:
 	if not is_inside_tree():
 		return

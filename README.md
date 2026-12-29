@@ -42,7 +42,10 @@ adb shell monkey -p com.dongdong.cafe -c android.intent.category.LAUNCHER 1
 
 ## 内容扩展
 
-- 所有词汇、句子、货架、解锁门槛都在 `data/cafe_content.json`，改配置不用改代码。
+- 每日顾客由后端 `/api/tv/session` 按游戏天编排（主题包 + 间隔复习），结算走 `/api/tv/session/report`；进度存在后端，按电视首次启动生成的 `device_id` 区分。
+- 后端地址在 `data/cafe_content.json` 的 `api_base`（家长也可在存档 `settings.api_base` 覆盖）；后端不可用时自动回退到上次缓存的局，再退到本地内容。
+- 商品配图、词条读音、句子朗读都按需从后端拉取（TTS 带本地缓存），拉不到时用本地矢量图标与本地音频兜底。
+- 本地 `data/cafe_content.json` 里的词汇、句子、货架、解锁门槛只在没有后端内容时使用。
 - 语音由 `tools/gen_audio.py` 用系统 TTS 生成（`python3 tools/gen_audio.py`），换真人录音就覆盖 `assets/audio` 里的同名文件。
 
 详细设计、验收清单与后续阶段见 [docs/方案.md](docs/方案.md)。

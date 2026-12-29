@@ -81,6 +81,70 @@ static func run() -> bool:
 	_check(Speech.matches("I want an apple please", ["apple"]), "句子中的目标词匹配")
 	_check(not Speech.matches("orange", ["apple"]), "不相关词不误判")
 
+	print("[SELFTEST] ---- backend plan ----")
+	var plan: Array = [
+		{"id": "mouth", "word": "mouth", "sentence": "I want some mouth, please.", "word_id": 279, "template_id": 4, "kind": "new_word", "is_new": true, "sentence_is_new": false},
+		{"id": "", "word": "", "sentence": "How are you?", "word_id": 0, "template_id": 2, "kind": "new_sentence", "is_new": true, "sentence_is_new": true},
+		{"id": "hand", "word": "hand", "sentence": "Can I have hand?", "word_id": 280, "template_id": 3, "kind": "review", "is_new": false, "sentence_is_new": false},
+	]
+	var day := {"finished": false, "results": [], "new_words": [], "new_phrases": []}
+	var backend_session := ShopSession.new(7)
+	backend_session.day_finished.connect(func(summary):
+		day["finished"] = true
+		day["results"] = summary.get("results", [])
+		day["new_words"] = summary.get("new_words", [])
+		day["new_phrases"] = summary.get("new_phrases", []))
+	backend_session.set_plan(plan, {"game_day": 3, "theme_title": "Test"}, true)
+	backend_session.start_day()
+	_check(backend_session.backend_mode(), "后端局进入后端模式")
+	_check(backend_session.orders_target == 3, "订单数等于今日顾客数")
+	_check(backend_session.day_number == 3, "游戏天以后端返回为准")
+	_check(backend_session.choose({"id": "hand"}) == ShopSession.Result.WRONG, "后端局点错返回 WRONG")
+	_check(backend_session.choose({"id": "mouth"}) == ShopSession.Result.CORRECT, "后端局点对返回 CORRECT")
+	_check(
+		backend_session.day_results.size() == 1 and not bool(backend_session.day_results[0].get("ok", true)),
+		"点错过的顾客结算记 ok=false"
+	)
+	backend_session.next_order()
+	_check(str(backend_session.current.get("id", "")).is_empty(), "第二位是纯问候顾客")
+	_check(backend_session.choose({"id": "mouth"}) == ShopSession.Result.IGNORED, "问候顾客选商品不判错")
+	_check(backend_session.complete_greeting() == ShopSession.Result.GREETED, "问候顾客听完即算完成")
+	backend_session.next_order()
+	backend_session.choose({"id": "hand"})
+	backend_session.next_order()
+	_check(bool(day["finished"]), "接待完今日顾客触发日结")
+	_check((day["results"] as Array).size() == 3, "上报结果与顾客数一致，实际 %d" % (day["results"] as Array).size())
+	_check((day["new_words"] as Array).size() == 1, "只把新词顾客的词算进今日新词")
+	_check((day["new_phrases"] as Array).size() == 1, "新句式顾客的句子算进今日新句")
+	backend_session.mark_reported({"game_day": 4, "theme_day": 2, "theme_code": "t", "theme_title": "T"})
+	_check(not backend_session.plan_needs_report, "上报后不再重复上报")
+	_check(backend_session.plan_meta.get("game_day", 0) == 4, "上报后游戏天推进")
+
+	print("[SELFTEST] ---- session mapping ----")
+	var payload := {
+		"theme_code": "t",
+		"theme_title": "T",
+		"theme_day": 2,
+		"game_day": 5,
+		"customers": [
+			{
+				"index": 1, "kind": "new_word", "template_id": 4, "function_code": "order.want",
+				"text": "I want some mouth, please.", "audio_url": "", "sentence_is_new": true,
+				"word": {"id": 279, "lemma": "mouth", "chinese_mean": "嘴",
+					"image_url": "/api/vocab/image/a.webp", "audio_url": "/api/vocab/audio/b.mp3"},
+			},
+			{"index": 2, "kind": "review", "template_id": 2, "function_code": "greet.how",
+				"text": "How are you?", "audio_url": "", "sentence_is_new": false},
+		],
+	}
+	var mapped := Backend.items_from_session(payload)
+	_check(mapped.size() == 2, "顾客映射数量，实际 %d" % mapped.size())
+	_check(str(mapped[0].get("id", "")) == "mouth" and int(mapped[0].get("word_id", 0)) == 279, "映射出商品与词条 id")
+	_check(bool(mapped[0].get("is_new", false)) and str(mapped[0].get("kind", "")) == "new_word", "新内容标记正确")
+	_check(bool(mapped[0].get("sentence_is_new", false)), "映射出句子是否为新")
+	_check(str(mapped[1].get("id", "")).is_empty(), "问候顾客不带商品")
+	_check(int(Backend.session_meta(payload).get("game_day", 0)) == 5, "读到游戏天")
+
 	_restore_save(backup)
 	print("[SELFTEST] passed=%d failed=%d" % [_passed, _failed])
 	return _failed == 0

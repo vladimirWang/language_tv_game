@@ -10,6 +10,12 @@ var item_id: String = "":
 		item_id = value
 		queue_redraw()
 
+## 后端配图；为空时用 _draw 里的本地矢量图兜底。
+var texture: Texture2D = null:
+	set(value):
+		texture = value
+		queue_redraw()
+
 func _init(icon_id: String = "", size_px: int = 96) -> void:
 	item_id = icon_id
 	custom_minimum_size = Vector2(size_px, size_px)
@@ -18,10 +24,17 @@ func _init(icon_id: String = "", size_px: int = 96) -> void:
 
 func _draw() -> void:
 	var side := minf(size.x, size.y)
-	if side <= 0.0 or item_id.is_empty():
+	if side <= 0.0:
 		return
 	var offset := (size - Vector2(side, side)) * 0.5
 	draw_set_transform(offset, 0.0, Vector2.ONE * (side / 100.0))
+	if texture != null:
+		_draw_photo(texture)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		return
+	if item_id.is_empty():
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		return
 	match item_id:
 		"milk":
 			_draw_milk()
@@ -167,3 +180,13 @@ func _draw_cheese() -> void:
 
 func _draw_fallback() -> void:
 	_box(Rect2(22, 22, 56, 56), Color("F7B6C2"), 14)
+
+## 后端配图按比例居中绘制在 100x100 的方框里。
+func _draw_photo(picture: Texture2D) -> void:
+	var source := picture.get_size()
+	if source.x <= 0.0 or source.y <= 0.0:
+		return
+	var scale_factor := minf(96.0 / source.x, 96.0 / source.y)
+	var draw_size := source * scale_factor
+	var origin := Vector2(50.0, 50.0) - draw_size * 0.5
+	draw_texture_rect(picture, Rect2(origin, draw_size), false)

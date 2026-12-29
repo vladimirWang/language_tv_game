@@ -1,5 +1,6 @@
 extends ScreenBase
-## 营业界面：顾客点单 → 遥控器在货架里选商品 → 正确得星星 → 5 单后日结与解锁。
+## 营业界面：顾客点单 → 遥控器在货架里选商品 → 正确得星星 → 当日顾客接待完日结并上报后端。
+## 顾客与商品来自后端 /api/tv/session（后端不可用时退回本地随机内容）。
 
 const SLOT_SIZE := Vector2(150, 138)
 const SLOT_LEFT := 606.0
@@ -8,6 +9,7 @@ const SLOT_TOP_OFFSET := 10.0
 const BOARD_LEFT := 590.0
 const BOARD_TOPS := [88.0, 254.0, 478.0]
 const LISTEN_DELAY := 1.6
+const ROW_CAPACITY := 4
 
 var session: ShopSession
 
@@ -27,9 +29,13 @@ var _stars_label: Label
 var _info_label: Label
 var _toast: Label
 var _summary_layer: Control
+var _summary_hint: Label
 
 var _current_order: Dictionary = {}
 var _pending_unlocks: Array = []
+var _reporting := false
+var _bubble_token := 0
+var _next_plan: Dictionary = {}
 
 func _ready() -> void:
 	_build()
@@ -41,6 +47,9 @@ func _ready() -> void:
 	session.day_finished.connect(_on_day_finished)
 	session.shelf_unlocked.connect(_on_shelf_unlocked)
 	Speech.speech_result.connect(_on_speech_result)
+	await _ensure_day_plan()
+	if not is_inside_tree():
+		return
 	_rebuild_shelves()
 	_update_hud()
 	session.start_day()
@@ -142,6 +151,9 @@ func _rebuild_shelves() -> void:
 	for child in _slot_root.get_children():
 		child.queue_free()
 	_slots.clear()
+	if session != null and session.backend_mode():
+		_build_plan_shelves()
+		return
 	for row in Content.shelves.size():
 		if row >= BOARD_TOPS.size():
 			push_warning("货架数量超过画面行数，已忽略: " + str(row))
@@ -163,6 +175,36 @@ func _rebuild_shelves() -> void:
 	for index in _slots.size():
 		_slots[index]["node"].focused = index == _focus_index
 
+## 后端局：货架上摆今天会点到的商品（同一单词只摆一个格子）。
+func _build_plan_shelves() -> void:
+	var products := _plan_products()
+	for index in products.size():
+		var row: int = index / ROW_CAPACITY
+		if row >= BOARD_TOPS.size():
+			push_warning("今日商品超过画面容量，已忽略多余部分")
+			break
+		var col: int = index % ROW_CAPACITY
+		var slot := ShelfSlot.new(products[index], SLOT_SIZE)
+		slot.position = Vector2(SLOT_LEFT + col * (SLOT_SIZE.x + SLOT_GAP), float(BOARD_TOPS[row]) + SLOT_TOP_OFFSET)
+		_slot_root.add_child(slot)
+		_slots.append({"node": slot, "item": products[index], "row": row})
+	if _slots.is_empty():
+		return
+	_focus_index = clampi(_focus_index, 0, _slots.size() - 1)
+	for index in _slots.size():
+		_slots[index]["node"].focused = index == _focus_index
+
+func _plan_products() -> Array:
+	var out: Array = []
+	var seen := {}
+	for entry in session.plan:
+		var id := str(entry.get("id", ""))
+		if id.is_empty() or seen.has(id):
+			continue
+		seen[id] = true
+		out.append(entry)
+	return out
+
 func _make_locked_label(shelf_data: Dictionary, row: int) -> Label:
 	var need := int(shelf_data.get("unlock_after_orders", 0))
 	var label := UiKit.label("Locked · %d orders to open" % need, 28, Color("9C8574"))
@@ -176,7 +218,8 @@ func _update_hud() -> void:
 	var target := session.orders_target if session != null else SaveData.effective_orders_per_day()
 	var done := session.day_orders_done if session != null else 0
 	var shown := mini(done + 1, target)
-	_info_label.text = "Day %d        Order %d / %d" % [session.day_number if session != null else SaveData.day_index, shown, target]
+	var day := session.day_number if session != null else SaveData.day_index
+	_info_label.text = "Day %d        Order %d / %d" % [day, shown, target]
 
 func _move_focus(direction: String) -> void:
 	if _slots.is_empty():
@@ -230,14 +273,23 @@ func _on_order_started(order: Dictionary) -> void:
 	_clear_hints()
 	_customer.set_mood("waiting")
 	_bubble_icon.item_id = str(order.get("id", ""))
+	_bubble_icon.texture = null
+	_apply_bubble_image(order)
 	_bubble_caption.text = "Customer says"
 	_bubble_text.text = str(order.get("sentence", ""))
 	_pop_bubble()
-	Audio.play_sentence(str(order.get("id", "")))
+	_play_sentence(order)
 	await get_tree().create_timer(LISTEN_DELAY).timeout
 	if not is_inside_tree():
 		return
 	if _summary_layer != null or session.current.is_empty():
+		return
+	if str(order.get("id", "")).is_empty():
+		# 纯问候顾客：没有商品要点，听完这句就算接待完成
+		await get_tree().create_timer(0.9).timeout
+		if not is_inside_tree() or _summary_layer != null or session.current.is_empty():
+			return
+		session.complete_greeting()
 		return
 	_busy = false
 	_focus_enabled = true
@@ -250,6 +302,8 @@ func _on_order_resolved(result: int, order: Dictionary, chosen: Dictionary) -> v
 		_on_correct(order, chosen)
 	elif result == ShopSession.Result.WRONG:
 		_on_wrong(order, chosen)
+	elif result == ShopSession.Result.GREETED:
+		_on_greeted(order)
 
 func _on_correct(order: Dictionary, chosen: Dictionary) -> void:
 	_busy = true
@@ -272,12 +326,32 @@ func _on_correct(order: Dictionary, chosen: Dictionary) -> void:
 	_customer.set_mood("idle")
 	_bubble_text.text = "Next customer, please!"
 	_bubble_icon.item_id = ""
+	_bubble_icon.texture = null
+	session.next_order()
+	_update_hud()
+
+func _on_greeted(order: Dictionary) -> void:
+	_busy = true
+	_focus_enabled = false
+	_clear_hints()
+	_customer.set_mood("happy")
+	_bubble_caption.text = "Nice to meet you!"
+	_bubble_text.text = str(order.get("sentence", ""))
+	_pop_bubble()
+	_update_hud()
+	Audio.play_sfx("sfx_correct")
+	await get_tree().create_timer(1.2).timeout
+	if not is_inside_tree():
+		return
+	_customer.set_mood("idle")
+	_bubble_icon.item_id = ""
+	_bubble_icon.texture = null
 	session.next_order()
 	_update_hud()
 
 func _on_wrong(order: Dictionary, chosen: Dictionary) -> void:
 	Audio.play_sfx("sfx_wrong")
-	Audio.play_word(str(order.get("id", "")))
+	_play_word(order)
 	_bubble_caption.text = "Try again"
 	_bubble_text.text = str(order.get("sentence", ""))
 	_shake(_bubble)
@@ -290,6 +364,7 @@ func _on_day_finished(summary: Dictionary) -> void:
 	_busy = true
 	_focus_enabled = false
 	_show_summary(summary)
+	await _report_day(summary)
 
 func _on_shelf_unlocked(shelf_data: Dictionary) -> void:
 	_pending_unlocks.append(shelf_data)
@@ -332,14 +407,28 @@ func _show_summary(summary: Dictionary) -> void:
 	total.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	column.add_child(total)
 
+	var new_words: Array = summary.get("new_words", [])
+	if not new_words.is_empty():
+		var learned := UiKit.label("New words: %s" % ", ".join(new_words), 30, Color("3F9A6E"))
+		learned.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		learned.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		column.add_child(learned)
+
+	var new_phrases: Array = summary.get("new_phrases", [])
+	if not new_phrases.is_empty():
+		var phrase := UiKit.label("New phrase: %s" % str(new_phrases[0]), 28, Color("3F9A6E"))
+		phrase.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		phrase.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		column.add_child(phrase)
+
 	for shelf_data in _pending_unlocks:
 		var unlocked := UiKit.label("New shelf: %s!" % str(shelf_data.get("name", "")), 34, Color("3F9A6E"))
 		unlocked.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		column.add_child(unlocked)
 
-	var hint := UiKit.label("OK: next day        Back: menu", 24, Color("8C6A55"))
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	column.add_child(hint)
+	_summary_hint = UiKit.label("OK: next day        Back: menu", 24, Color("8C6A55"))
+	_summary_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	column.add_child(_summary_hint)
 
 	_summary_layer = layer
 	add_child(layer)
@@ -348,34 +437,136 @@ func _show_summary(summary: Dictionary) -> void:
 	tween.tween_property(layer, "modulate:a", 1.0, 0.25)
 	Audio.play_voice("fb_greatjob")
 
+func _set_summary_hint(text: String) -> void:
+	if _summary_hint == null or not is_instance_valid(_summary_hint):
+		return
+	_summary_hint.text = text
+
+## 结算上报：把每个顾客的成败发给后端，由后端推进复习间隔与游戏天。
+func _report_day(summary: Dictionary) -> void:
+	if not session.backend_mode() or not session.plan_needs_report or not Backend.enabled():
+		_set_summary_hint("OK: next day        Back: menu")
+		return
+	_reporting = true
+	_set_summary_hint("Saving today's words...")
+	var result: Dictionary = await Backend.report_session(summary.get("results", []))
+	if result.is_empty():
+		_reporting = false
+		_set_summary_hint("Save failed · OK to continue")
+		return
+	session.mark_reported(result)
+	# 顺手把下一天的顾客取好，孩子按 OK 时就不用再等网络
+	var data: Dictionary = await Backend.load_session()
+	_reporting = false
+	var items: Array = []
+	if not bool(data.get("offline", false)):
+		items = Backend.items_from_session(data)
+	if not items.is_empty():
+		_next_plan = {"items": items, "meta": Backend.session_meta(data)}
+		_set_summary_hint("Day %d is ready        OK: next day" % int(session.plan_meta.get("game_day", 1)))
+	else:
+		_set_summary_hint("No new day online · OK to play again")
+
 func _close_summary() -> void:
 	if _summary_layer == null:
 		return
 	_summary_layer.queue_free()
 	_summary_layer = null
+	_summary_hint = null
 
 func _start_next_day() -> void:
+	if _reporting:
+		_toast_message("Saving today's words...")
+		return
 	_close_summary()
 	_pending_unlocks.clear()
 	SaveData.record_day_done()
+	if session.backend_mode():
+		if _next_plan.is_empty():
+			_toast_message("No new day online · let's play again")
+		else:
+			session.set_plan(_next_plan.get("items", []), _next_plan.get("meta", {}), true)
+			_next_plan = {}
 	_rebuild_shelves()
 	session.start_day()
 	_update_hud()
+
+## 开局取今日局：已有未上报的局就继续用，否则向后端请求（失败则退回本地内容）。
+func _ensure_day_plan() -> void:
+	if session.backend_mode() and session.plan_needs_report:
+		return
+	if not Backend.enabled():
+		session.clear_plan()
+		return
+	_toast_message("Loading today's customers...")
+	var data: Dictionary = await Backend.load_session()
+	if not is_inside_tree():
+		return
+	var items := Backend.items_from_session(data)
+	if items.is_empty():
+		session.clear_plan()
+		_toast_message("No theme online · local menu")
+		return
+	var offline := bool(data.get("offline", false))
+	session.set_plan(items, Backend.session_meta(data), not offline)
+	if offline:
+		_toast_message("Offline · last saved day")
 
 func _on_speech_result(text: String) -> void:
 	if _summary_layer != null or _busy or _current_order.is_empty():
 		return
 	_toast_message("I heard: " + text)
 	if Speech.matches(text, _current_order.get("accepted", [])):
-		var target := Content.item(str(_current_order.get("id", "")))
+		var target := _slot_item(str(_current_order.get("id", "")))
 		if not target.is_empty():
 			session.choose(target)
 
 func _on_voice_pressed() -> void:
 	if _current_order.is_empty():
 		return
-	Audio.play_word(str(_current_order.get("id", "")))
+	_play_word(_current_order)
 	_toast_message("Listening..." if Speech.is_online() else "Listen again")
+
+## 词序：后端局用接口给的商品图/读音，语音不可用时用本地音频兜底。
+func _play_sentence(order: Dictionary) -> void:
+	if not Audio.voice_enabled():
+		return
+	if session.backend_mode():
+		var stream: AudioStream = await Media.sentence_audio(order)
+		if not is_inside_tree():
+			return
+		if stream != null:
+			Audio.play_stream(stream)
+			return
+	Audio.play_sentence(str(order.get("id", "")))
+
+func _play_word(order: Dictionary) -> void:
+	if not Audio.voice_enabled():
+		return
+	if session.backend_mode():
+		var stream: AudioStream = await Media.audio(str(order.get("audio_url", "")))
+		if stream != null:
+			Audio.play_stream(stream)
+			return
+	Audio.play_word(str(order.get("id", "")))
+
+func _apply_bubble_image(order: Dictionary) -> void:
+	_bubble_token += 1
+	var url := str(order.get("image_url", ""))
+	if url.is_empty():
+		return
+	var token := _bubble_token
+	var picture: Texture2D = await Media.image(url)
+	if not is_inside_tree() or token != _bubble_token:
+		return
+	_bubble_icon.texture = picture
+
+func _slot_item(item_id: String) -> Dictionary:
+	for entry in _slots:
+		var item: Dictionary = entry["item"]
+		if str(item.get("id", "")) == item_id:
+			return item
+	return {}
 
 func handle_action(action: String) -> void:
 	if _summary_layer != null:
