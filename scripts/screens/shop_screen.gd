@@ -10,6 +10,18 @@ const BOARD_LEFT := 590.0
 const BOARD_TOPS := [88.0, 254.0, 478.0]
 const LISTEN_DELAY := 1.6
 const ROW_CAPACITY := 4
+const FLOOR_Y := 700.0
+## 跟读：语音网关在线时请孩子复述一句，等这么久没识别到就当听不清、仍算通过。
+const REPEAT_WINDOW := 4.0
+const REPEAT_TARGET_SCORE := 0.5
+## 柜台前排队位置：0 号为正在接待的顾客（离柜台最近），越往后越小、越靠右。
+const QUEUE_SLOTS := [
+	{"center": 300.0, "height": 300.0},
+	{"center": 520.0, "height": 252.0},
+	{"center": 690.0, "height": 228.0},
+	{"center": 830.0, "height": 206.0},
+	{"center": 950.0, "height": 190.0},
+]
 
 var session: ShopSession
 
@@ -19,7 +31,9 @@ var _focus_index := 0
 var _focus_enabled := false
 var _busy := true
 
-var _customer: CustomerView
+var _shopkeeper: CustomerView
+var _queue_root: Control
+var _queue: Array = []
 var _bubble: PanelContainer
 var _bubble_tail: Panel
 var _bubble_icon: ItemIcon
@@ -36,6 +50,8 @@ var _pending_unlocks: Array = []
 var _reporting := false
 var _bubble_token := 0
 var _next_plan: Dictionary = {}
+var _awaiting_repeat := false
+var _repeat_text := ""
 
 func _ready() -> void:
 	_build()
@@ -50,17 +66,31 @@ func _ready() -> void:
 	await _ensure_day_plan()
 	if not is_inside_tree():
 		return
+	await _play_theme_intro_if_needed()
+	if not is_inside_tree():
+		return
 	_rebuild_shelves()
+	_build_queue()
 	_update_hud()
 	session.start_day()
+	# 后端局的天数/顾客数要等 start_day 之后才确定，这里补一次刷新。
+	_update_hud()
 
 func _build() -> void:
 	add_child(ShopBackdrop.new())
 
-	_customer = CustomerView.new(UiKit.MINT)
-	_customer.position = Vector2(150, 330)
-	_customer.size = Vector2(200, 330)
-	add_child(_customer)
+	# 店主站在柜台后（先画，后画的柜台会挡住他的下半身）
+	_shopkeeper = CustomerView.new(0)
+	_shopkeeper.shopkeeper = true
+	_shopkeeper.size = Vector2(173, 260)
+	_shopkeeper.position = Vector2(114, 300)
+	add_child(_shopkeeper)
+	add_child(CounterView.new())
+
+	_queue_root = Control.new()
+	UiKit.fill(_queue_root)
+	_queue_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_queue_root)
 
 	_slot_root = Control.new()
 	UiKit.fill(_slot_root)
@@ -146,6 +176,67 @@ func _build_hud() -> void:
 	add_child(hint_panel)
 	var hint := UiKit.label("D-pad: choose        OK: confirm        Back: menu", 24, Color("8C6A55"))
 	hint_panel.add_child(hint)
+
+## 今天要接待的顾客（数量与今日订单数一致），按 variant 换不同形象。
+func _build_queue() -> void:
+	for entry in _queue:
+		if is_instance_valid(entry["node"]):
+			entry["node"].queue_free()
+	_queue.clear()
+	if _queue_root == null:
+		return
+	var count: int = session.day_customer_count() if session != null else 0
+	for index in count:
+		var view := CustomerView.new(index)
+		_queue_root.add_child(view)
+		_queue.append({"node": view})
+	_layout_queue(false)
+
+## 按排队位置摆放：0 号在柜台前，后面的依次向右、略小。
+func _layout_queue(animate: bool = true) -> void:
+	for index in _queue.size():
+		var slot: Dictionary = QUEUE_SLOTS[mini(index, QUEUE_SLOTS.size() - 1)]
+		var height := float(slot["height"])
+		var target_size := Vector2(height * 2.0 / 3.0, height)
+		var target_pos := Vector2(float(slot["center"]) - target_size.x * 0.5, FLOOR_Y - height)
+		var node: CustomerView = _queue[index]["node"]
+		if not is_instance_valid(node):
+			continue
+		if not animate:
+			node.size = target_size
+			node.position = target_pos
+			continue
+		var tween := create_tween()
+		tween.set_parallel(true)
+		tween.tween_property(node, "position", target_pos, 0.28)
+		tween.tween_property(node, "size", target_size, 0.28)
+
+func _current_customer() -> CustomerView:
+	if _queue.is_empty():
+		return null
+	var node: CustomerView = _queue[0]["node"]
+	return node if is_instance_valid(node) else null
+
+## 接待完的顾客向右走出画面，后面的顾客往前补位。
+func _customer_walks_out() -> void:
+	var node := _current_customer()
+	if node == null:
+		_queue.clear()
+		return
+	node.set_mood("walking")
+	var tween := create_tween()
+	tween.tween_property(node, "position:x", 1420.0, 0.9).set_ease(Tween.EASE_IN)
+	await tween.finished
+	if not is_inside_tree():
+		return
+	if is_instance_valid(node):
+		node.queue_free()
+	_queue.pop_front()
+	_layout_queue(true)
+
+func _set_shopkeeper_mood(value: String) -> void:
+	if _shopkeeper != null:
+		_shopkeeper.set_mood(value)
 
 func _rebuild_shelves() -> void:
 	for child in _slot_root.get_children():
@@ -271,7 +362,10 @@ func _on_order_started(order: Dictionary) -> void:
 	_busy = true
 	_focus_enabled = false
 	_clear_hints()
-	_customer.set_mood("waiting")
+	_set_shopkeeper_mood("idle")
+	var customer := _current_customer()
+	if customer != null:
+		customer.set_mood("waiting")
 	_bubble_icon.item_id = str(order.get("id", ""))
 	_bubble_icon.texture = null
 	_apply_bubble_image(order)
@@ -309,7 +403,10 @@ func _on_correct(order: Dictionary, chosen: Dictionary) -> void:
 	_busy = true
 	_focus_enabled = false
 	_clear_hints()
-	_customer.set_mood("happy")
+	var customer := _current_customer()
+	if customer != null:
+		customer.set_mood("happy")
+	_set_shopkeeper_mood("happy")
 	_bubble_caption.text = "You did it!"
 	_bubble_text.text = "Thank you!  Here you are, %s." % str(order.get("word", ""))
 	_pop_bubble()
@@ -323,10 +420,16 @@ func _on_correct(order: Dictionary, chosen: Dictionary) -> void:
 	await get_tree().create_timer(1.5).timeout
 	if not is_inside_tree():
 		return
-	_customer.set_mood("idle")
+	await _repeat_sentence(order)
+	if not is_inside_tree():
+		return
+	_set_shopkeeper_mood("idle")
 	_bubble_text.text = "Next customer, please!"
 	_bubble_icon.item_id = ""
 	_bubble_icon.texture = null
+	await _customer_walks_out()
+	if not is_inside_tree():
+		return
 	session.next_order()
 	_update_hud()
 
@@ -334,7 +437,9 @@ func _on_greeted(order: Dictionary) -> void:
 	_busy = true
 	_focus_enabled = false
 	_clear_hints()
-	_customer.set_mood("happy")
+	var customer := _current_customer()
+	if customer != null:
+		customer.set_mood("happy")
 	_bubble_caption.text = "Nice to meet you!"
 	_bubble_text.text = str(order.get("sentence", ""))
 	_pop_bubble()
@@ -343,9 +448,11 @@ func _on_greeted(order: Dictionary) -> void:
 	await get_tree().create_timer(1.2).timeout
 	if not is_inside_tree():
 		return
-	_customer.set_mood("idle")
 	_bubble_icon.item_id = ""
 	_bubble_icon.texture = null
+	await _customer_walks_out()
+	if not is_inside_tree():
+		return
 	session.next_order()
 	_update_hud()
 
@@ -487,7 +594,12 @@ func _start_next_day() -> void:
 		else:
 			session.set_plan(_next_plan.get("items", []), _next_plan.get("meta", {}), true)
 			_next_plan = {}
+	# 下一天可能已经切到新主题，这时补播一次标题动画。
+	await _play_theme_intro_if_needed()
+	if not is_inside_tree():
+		return
 	_rebuild_shelves()
+	_build_queue()
 	session.start_day()
 	_update_hud()
 
@@ -513,6 +625,9 @@ func _ensure_day_plan() -> void:
 		_toast_message("Offline · last saved day")
 
 func _on_speech_result(text: String) -> void:
+	if _awaiting_repeat:
+		_repeat_text = text
+		return
 	if _summary_layer != null or _busy or _current_order.is_empty():
 		return
 	_toast_message("I heard: " + text)
@@ -526,6 +641,89 @@ func _on_voice_pressed() -> void:
 		return
 	_play_word(_current_order)
 	_toast_message("Listening..." if Speech.is_online() else "Listen again")
+
+## 跟读判定：只有语音网关在线时才请孩子复述；没识别到（听不清/害羞）仍记句子成功。
+func _repeat_sentence(order: Dictionary) -> void:
+	if not Speech.is_online():
+		return
+	var sentence := str(order.get("sentence", "")).strip_edges()
+	if sentence.is_empty():
+		return
+	_bubble_caption.text = "Say it with me"
+	_bubble_text.text = sentence
+	_pop_bubble()
+	_play_sentence(order)
+	_repeat_text = ""
+	_awaiting_repeat = true
+	var waited := 0.0
+	while waited < REPEAT_WINDOW and _repeat_text.is_empty():
+		await get_tree().create_timer(0.1).timeout
+		if not is_inside_tree():
+			_awaiting_repeat = false
+			return
+		waited += 0.1
+	_awaiting_repeat = false
+	if _repeat_text.is_empty():
+		return
+	var ok := Speech.sentence_score(_repeat_text, sentence) >= REPEAT_TARGET_SCORE
+	if session != null:
+		session.set_last_sentence_ok(ok)
+	_bubble_caption.text = "Perfect!" if ok else "Good try!"
+	if ok:
+		Audio.play_sfx("sfx_correct")
+	else:
+		_toast_message("Nice try · listen once more")
+
+## 周主题切换：主题编码变了才播标题动画，同一个主题每天开局不重复播。
+func _play_theme_intro_if_needed() -> void:
+	if session == null:
+		return
+	var code := str(session.plan_meta.get("theme_code", ""))
+	if code.is_empty():
+		return
+	var seen := str(SaveData.settings.get("last_theme_code", ""))
+	if seen == code:
+		return
+	SaveData.set_setting("last_theme_code", code)
+	var title := UiKit.ascii_or(str(session.plan_meta.get("theme_title", "")), code)
+	var layer := Control.new()
+	UiKit.fill(layer)
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(layer)
+
+	var background := ColorRect.new()
+	background.color = Color("FFF4E2")
+	UiKit.fill(background)
+	layer.add_child(background)
+
+	var kicker := UiKit.label("New theme", 30, Color("A98563"))
+	kicker.position = Vector2(0, 244)
+	kicker.size = Vector2(1280, 40)
+	kicker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layer.add_child(kicker)
+
+	var heading := UiKit.label(title, 66, UiKit.COFFEE)
+	heading.position = Vector2(140, 296)
+	heading.size = Vector2(1000, 96)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	layer.add_child(heading)
+
+	var caption := UiKit.label("Let's play and learn together!", 28, UiKit.DARK)
+	caption.position = Vector2(0, 404)
+	caption.size = Vector2(1280, 40)
+	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layer.add_child(caption)
+
+	Audio.play_sfx("sfx_unlock")
+	layer.modulate.a = 0.0
+	var tween := create_tween()
+	tween.tween_property(layer, "modulate:a", 1.0, 0.35)
+	tween.tween_interval(1.3)
+	tween.tween_property(layer, "modulate:a", 0.0, 0.4)
+	await tween.finished
+	if is_instance_valid(layer):
+		layer.queue_free()
 
 ## 词序：后端局用接口给的商品图/读音，语音不可用时用本地音频兜底。
 func _play_sentence(order: Dictionary) -> void:

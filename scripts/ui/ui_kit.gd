@@ -34,6 +34,16 @@ static func outlined(node: Label, width: int = 8, color: Color = WHITE) -> void:
 	node.add_theme_constant_override("outline_size", width)
 	node.add_theme_color_override("font_outline_color", color)
 
+## Godot 默认字体没有中文字形，后台填的中文标题会变方块，这里退回英文编码显示。
+static func ascii_or(text: String, fallback: String) -> String:
+	var trimmed := text.strip_edges()
+	if trimmed.is_empty():
+		return fallback
+	for index in trimmed.length():
+		if trimmed.unicode_at(index) > 127:
+			return fallback
+	return trimmed
+
 static func panel(bg: Color, radius: int = 24, border_color: Color = Color(0, 0, 0, 0), border_width: int = 0) -> PanelContainer:
 	var node := PanelContainer.new()
 	node.add_theme_stylebox_override("panel", flat(bg, radius, border_color, border_width))

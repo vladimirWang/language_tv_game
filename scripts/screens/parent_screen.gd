@@ -17,6 +17,8 @@ var _gate_row: HBoxContainer
 
 var _rows: Array = []
 var _footer: Label
+var _progress_label: Label
+var _progress_text := ""
 var _toast: Label
 var _test_panel: Control
 var _test_label: Label
@@ -99,11 +101,18 @@ func _build_menu() -> void:
 		add_child(row)
 		_rows.append(row)
 
-	_footer = UiKit.label("", 22, Color("8C6A55"))
-	_footer.position = Vector2(0, 620)
-	_footer.size = Vector2(1280, 34)
+	_footer = UiKit.label("", 20, Color("8C6A55"))
+	_footer.position = Vector2(0, 606)
+	_footer.size = Vector2(1280, 28)
 	_footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(_footer)
+
+	# 后端进度：当前主题第几天、待复习多少（只读，取不到也不影响设置）。
+	_progress_label = UiKit.label(_progress_text, 20, Color("3F9A6E"))
+	_progress_label.position = Vector2(0, 634)
+	_progress_label.size = Vector2(1280, 28)
+	_progress_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	add_child(_progress_label)
 
 	_toast = UiKit.label("", 26, Color("3F9A6E"))
 	_toast.position = Vector2(0, 110)
@@ -111,8 +120,8 @@ func _build_menu() -> void:
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(_toast)
 
-	var hint := UiKit.label("Up / Down: move     Left / Right: change     OK: select     Back: leave", 22, Color("8C6A55"))
-	hint.position = Vector2(0, 658)
+	var hint := UiKit.label("Up / Down: move     Left / Right: change     OK: select     Back: leave", 20, Color("8C6A55"))
+	hint.position = Vector2(0, 668)
 	hint.size = Vector2(1280, 26)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(hint)
@@ -121,6 +130,7 @@ func _build_menu() -> void:
 	_focus = 0
 	_reset_armed = false
 	_refresh_rows()
+	_load_progress()
 
 func _row_labels() -> Array:
 	var voice_on := bool(SaveData.settings.get("voice", true))
@@ -149,6 +159,38 @@ func _refresh_rows() -> void:
 	_footer.text = "Words seen %d     Correct %d     Wrong %d     Stars %d" % [
 		words, SaveData.total_correct, SaveData.total_wrong, SaveData.stars
 	]
+
+## 后端进度只读展示；后端不可用时给出本地提示，不阻塞设置操作。
+func _load_progress() -> void:
+	if not Backend.enabled():
+		_progress_text = "Lesson: built-in menu (server not configured)"
+		_refresh_progress()
+		return
+	_progress_text = "Lesson: loading..."
+	_refresh_progress()
+	var data: Dictionary = await Backend.load_progress()
+	if not is_inside_tree():
+		return
+	if data.is_empty():
+		_progress_text = "Lesson: server unavailable"
+		_refresh_progress()
+		return
+	# 主题标题可能是中文，Godot 默认字体显示不了，退回显示英文编码。
+	var title := UiKit.ascii_or(str(data.get("theme_title", "")), str(data.get("theme_code", "")).strip_edges())
+	if title.is_empty():
+		title = "theme"
+	_progress_text = "Lesson: %s · day %d/%d · review %d words, %d phrases" % [
+		title,
+		int(data.get("theme_day", 1)),
+		int(data.get("theme_day_end", 1)),
+		int(data.get("due_words", 0)),
+		int(data.get("due_templates", 0)),
+	]
+	_refresh_progress()
+
+func _refresh_progress() -> void:
+	if _progress_label != null and is_instance_valid(_progress_label):
+		_progress_label.text = _progress_text
 
 func _change_value(direction: int) -> void:
 	if _focus == 0:

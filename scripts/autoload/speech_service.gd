@@ -177,6 +177,21 @@ func matches(spoken: String, accepted: Array) -> bool:
 			return true
 	return false
 
+## 跟读评分：这句话里有多少词被识别出来（0~1）。幼儿口齿不清时用比例而非整句全等。
+func sentence_score(spoken: String, sentence: String) -> float:
+	var target := normalize(sentence)
+	var said := " " + normalize(spoken) + " "
+	if target.is_empty() or said.strip_edges().is_empty():
+		return 0.0
+	var words := target.split(" ", false)
+	if words.is_empty():
+		return 0.0
+	var hit := 0
+	for word in words:
+		if said.contains(" " + word + " "):
+			hit += 1
+	return float(hit) / float(words.size())
+
 func _set_status(value: String) -> void:
 	if _status == value:
 		return

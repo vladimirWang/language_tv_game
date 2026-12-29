@@ -80,6 +80,8 @@ static func run() -> bool:
 	_check(Speech.matches("apple", ["apple"]), "单词级匹配")
 	_check(Speech.matches("I want an apple please", ["apple"]), "句子中的目标词匹配")
 	_check(not Speech.matches("orange", ["apple"]), "不相关词不误判")
+	_check(Speech.sentence_score("I want a apple", "I want an apple please") > 0.5, "跟读按比例评分：认出大部分词即通过")
+	_check(Speech.sentence_score("hello", "I want an apple") == 0.0, "完全没对上句子得 0 分")
 
 	print("[SELFTEST] ---- backend plan ----")
 	var plan: Array = [
@@ -102,8 +104,10 @@ static func run() -> bool:
 	_check(backend_session.choose({"id": "hand"}) == ShopSession.Result.WRONG, "后端局点错返回 WRONG")
 	_check(backend_session.choose({"id": "mouth"}) == ShopSession.Result.CORRECT, "后端局点对返回 CORRECT")
 	_check(
-		backend_session.day_results.size() == 1 and not bool(backend_session.day_results[0].get("ok", true)),
-		"点错过的顾客结算记 ok=false"
+		backend_session.day_results.size() == 1
+			and not bool(backend_session.day_results[0].get("word_ok", true))
+			and bool(backend_session.day_results[0].get("sentence_ok", false)),
+		"点错过的顾客词失败、句子默认成功"
 	)
 	backend_session.next_order()
 	_check(str(backend_session.current.get("id", "")).is_empty(), "第二位是纯问候顾客")
@@ -111,9 +115,20 @@ static func run() -> bool:
 	_check(backend_session.complete_greeting() == ShopSession.Result.GREETED, "问候顾客听完即算完成")
 	backend_session.next_order()
 	backend_session.choose({"id": "hand"})
+	backend_session.set_last_sentence_ok(false)
+	_check(
+		bool(backend_session.day_results[2].get("word_ok", false))
+			and not bool(backend_session.day_results[2].get("sentence_ok", true)),
+		"跟读失败只影响句子，不动词"
+	)
 	backend_session.next_order()
 	_check(bool(day["finished"]), "接待完今日顾客触发日结")
-	_check((day["results"] as Array).size() == 3, "上报结果与顾客数一致，实际 %d" % (day["results"] as Array).size())
+	var results: Array = day["results"]
+	_check(results.size() == 5, "结算把词与句拆成两条结果，实际 %d 条" % results.size())
+	_check(_result_ok(results, 279, 0) == false, "点错过的词上报 ok=false")
+	_check(_result_ok(results, 0, 4) == true, "句子默认按成功上报")
+	_check(_result_ok(results, 280, 0) == true, "答对的词上报 ok=true")
+	_check(_result_ok(results, 0, 3) == false, "跟读失败的句子上报 ok=false")
 	_check((day["new_words"] as Array).size() == 1, "只把新词顾客的词算进今日新词")
 	_check((day["new_phrases"] as Array).size() == 1, "新句式顾客的句子算进今日新句")
 	backend_session.mark_reported({"game_day": 4, "theme_day": 2, "theme_code": "t", "theme_title": "T"})
@@ -154,6 +169,13 @@ static func _pick_other_item(target_id: String) -> Dictionary:
 		if str(entry.get("id", "")) != target_id:
 			return entry
 	return {}
+
+## 在结算结果里找某条词/句的 ok；找不到返回 null。
+static func _result_ok(results: Array, word_id: int, template_id: int) -> Variant:
+	for entry in results:
+		if int(entry.get("word_id", 0)) == word_id and int(entry.get("template_id", 0)) == template_id:
+			return bool(entry.get("ok", true))
+	return null
 
 static func _check(condition: bool, description: String) -> void:
 	if condition:

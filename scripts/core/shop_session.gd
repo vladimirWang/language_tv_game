@@ -45,6 +45,10 @@ func _init(seed_value: int = 0) -> void:
 func backend_mode() -> bool:
 	return not plan.is_empty()
 
+## 今天要接待的顾客数（开局前也可靠它排队列）。
+func day_customer_count() -> int:
+	return plan.size() if backend_mode() else SaveData.effective_orders_per_day()
+
 func set_plan(items: Array, meta: Dictionary, needs_report: bool) -> void:
 	plan = items.duplicate(true)
 	plan_meta = meta.duplicate(true)
@@ -167,10 +171,22 @@ func _finish_day() -> void:
 		"stars": day_stars,
 		"correct": day_correct,
 		"wrong": day_wrong,
-		"results": day_results.duplicate(true),
+		"results": _report_payload(),
 		"new_words": day_new_words.duplicate(true),
 		"new_phrases": day_new_phrases.duplicate(true),
 	})
+
+## 点错只影响词、跟读失败只影响句子，所以上报时把两者拆成两条结果。
+func _report_payload() -> Array:
+	var out: Array = []
+	for entry in day_results:
+		var word_id := int(entry.get("word_id", 0))
+		var template_id := int(entry.get("template_id", 0))
+		if word_id > 0:
+			out.append({"word_id": word_id, "template_id": 0, "ok": bool(entry.get("word_ok", true))})
+		if template_id > 0:
+			out.append({"word_id": 0, "template_id": template_id, "ok": bool(entry.get("sentence_ok", true))})
+	return out
 
 func _record_result(order: Dictionary, ok: bool) -> void:
 	if not backend_mode():
@@ -178,8 +194,15 @@ func _record_result(order: Dictionary, ok: bool) -> void:
 	day_results.append({
 		"word_id": int(order.get("word_id", 0)),
 		"template_id": int(order.get("template_id", 0)),
-		"ok": ok,
+		"word_ok": ok,
+		"sentence_ok": true,
 	})
+
+## 跟读结果回填到最近一个顾客：语音识别对不上才算句子失败，没听到仍记成功。
+func set_last_sentence_ok(ok: bool) -> void:
+	if day_results.is_empty():
+		return
+	day_results[day_results.size() - 1]["sentence_ok"] = ok
 
 ## 新词看 kind=new_word（后端保证这一位是今天的新词），新句子看接口给的 sentence_is_new。
 func _record_new_content(order: Dictionary) -> void:

@@ -73,6 +73,17 @@ func report_session(results: Array, device: String = "") -> Dictionary:
 		"results": results,
 	}, 8.0)
 
+## 家长页进度：当前主题、主题内第几天、待复习词语句数。
+func load_progress(device: String = "") -> Dictionary:
+	last_error = ""
+	if not enabled():
+		last_error = "后端地址未配置"
+		return {}
+	var target := device if not device.is_empty() else device_id()
+	return await request_json(
+		HTTPClient.METHOD_GET, "/api/tv/progress?device_id=" + target.uri_encode(), null, DEFAULT_TIMEOUT
+	)
+
 func request_json(method: int, path: String, body: Variant = null, timeout: float = DEFAULT_TIMEOUT) -> Dictionary:
 	if not enabled():
 		last_error = "后端地址未配置"
